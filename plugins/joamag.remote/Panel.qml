@@ -1,0 +1,864 @@
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.Commons
+import qs.Ui
+import "Model.js" as Model
+
+// Monitor icon plus the number of open viewers in the bar; the popup lists
+// the open sessions, every machine with how it answered the check made as the
+// popup opened, and a quick connect field. A click on a machine opens an SSH
+// tunnel and TigerVNC on it, and closing the viewer closes the tunnel. Left
+// click opens, middle click checks the machines again.
+Panel {
+  id: root
+  moduleName: "joamag.remote"
+  ipcTarget: "joamag.remote"
+  // manageIpc: false so this panel owns the single IpcHandler the target
+  // permits and can add refresh/version to open/close/toggle.
+  manageIpc: false
+
+  property var snapshot: null
+  // { target: { state, ms } } from the last check, null before the first.
+  property var checks: null
+  property bool checking: false
+  // Machine key -> when its session was asked for, until its viewer opens or
+  // it fails.
+  property var pending: ({})
+  // Machine key -> the quick connect entry saved once its viewer opens.
+  property var saves: ({})
+  property var sort: ({ key: "host", dir: 1 })
+  // Ticks while sessions are on screen so their elapsed times move.
+  property real now: Date.now()
+  property bool cursorActive: false
+  property int cursorIndex: 0
+  property string toastText: ""
+  property bool toastError: false
+  // The session a close is running against, for the note once it is done.
+  property var closing: null
+
+  readonly property string scriptPath: String(Qt.resolvedUrl("remote.sh")).replace(/^file:\/\//, "")
+  readonly property string machinesText: String(setting("machines", "") || "")
+  readonly property var machines: Model.parseMachines(machinesText)
+
+  readonly property bool loaded: snapshot !== null
+  readonly property bool ok: Model.isOk(snapshot)
+  readonly property var sessions: Model.activeSessions(snapshot)
+  readonly property var rows: Model.sortMachines(machines, sort, checks)
+  readonly property bool hasPending: Object.keys(pending).length > 0
+  readonly property bool vertical: bar ? bar.vertical : false
+  readonly property color foreground: bar ? bar.foreground : Color.foreground
+  readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+
+  readonly property string barText: Model.barText(sessions.length, vertical)
+  readonly property real openPanelIndicatorWidth: sessions.length > 0 && !vertical ? button.labelWidth : 0
+
+  // Fixed columns of the machines table; the machine's name takes the rest.
+  readonly property real stripeWidth: Style.space(3)
+  readonly property var columnWidths: ({
+    group: Style.space(56),
+    user: Style.space(128),
+    port: Style.space(44),
+    ping: Style.space(72)
+  })
+
+  // Keyboard cursor walks the open sessions first, then the machines.
+  readonly property int cursorCount: sessions.length + rows.length
+
+  function refresh() {
+    if (!listProc.running) listProc.running = true
+  }
+
+  function check() {
+    if (checkProc.running) return
+    var targets = Model.checkTargets(machines)
+    if (targets.length === 0) {
+      checks = ({})
+      return
+    }
+    checking = true
+    checkProc.command = [scriptPath, "check"].concat(targets)
+    checkProc.running = true
+  }
+
+  function applyCheck(raw) {
+    checks = Model.parseCheck(raw)
+    checking = false
+  }
+
+  function applyList(raw) {
+    var next = Model.parseList(raw)
+    snapshot = next
+
+    var settled = Model.settlePending(pending, next, Date.now())
+    pending = settled.pending
+    for (var i = 0; i < settled.opened.length; i++) {
+      var key = settled.opened[i]
+      var session = Model.sessionFor(next.sessions, { key: key })
+      if (saves[key] !== undefined) saveMachine(key)
+      else if (session) showToast(Model.connectedText(session), false)
+    }
+    for (var j = 0; j < settled.expired.length; j++) {
+      saves = Model.withEntry(saves, settled.expired[j], undefined)
+      showToast(Model.notStartedText(settled.expired[j]), true)
+    }
+
+    // A failure is shown while the popup is open and then forgotten; one
+    // that happens with the popup closed waits for it to open.
+    var failed = Model.failedSessions(next)
+    if (opened && failed.length > 0 && !dismissProc.running) {
+      saves = Model.withEntry(saves, failed[0].key, undefined)
+      showToast(Model.failedText(failed[0]), true)
+      dismissProc.command = [scriptPath, "dismiss", String(failed[0].port)]
+      dismissProc.running = true
+    }
+
+    if (cursorIndex >= cursorCount) cursorIndex = Math.max(0, cursorCount - 1)
+  }
+
+  function showToast(text, error) {
+    toastText = text
+    toastError = error === true
+    toastTimer.restart()
+  }
+
+  // Opens a session to the machine, or brings its viewer to the front when
+  // one is already open. A machine the last check found offline is not tried.
+  function connect(machine) {
+    if (!machine || !root.bar) return
+    var session = Model.sessionFor(sessions, machine)
+    if (session) {
+      focusSession(session)
+      return
+    }
+    if (pending[machine.key] !== undefined) return
+    var found = checks ? checks[machine.target] : null
+    if (found && found.state === "offline") {
+      showToast(Model.unreachableText(machine), true)
+      return
+    }
+    var command = Model.sessionCommand(scriptPath, machine)
+    if (command === "") return
+    pending = Model.withEntry(pending, machine.key, Date.now())
+    root.bar.run(command)
+    refresh()
+  }
+
+  function focusSession(session) {
+    var command = Model.focusCommand(session)
+    if (command !== "" && root.bar) root.bar.run(command)
+  }
+
+  function closeSession(session) {
+    if (!session || actionProc.running) return
+    closing = session
+    actionProc.command = [scriptPath, "close", String(session.port)]
+    actionProc.running = true
+  }
+
+  // Quick connect: a machine already in the list connects as it is; a new
+  // one is added to the machines setting once its viewer opens.
+  function quickConnect() {
+    var text = String(quickField.text || "").trim()
+    if (text === "") return
+    var machine = Model.parseMachine(text)
+    if (!machine) {
+      showToast(Model.INVALID_ENTRY_TEXT, true)
+      return
+    }
+    quickField.text = ""
+    var known = null
+    for (var i = 0; i < machines.length; i++) if (machines[i].key === machine.key) known = machines[i]
+    if (!known) saves = Model.withEntry(saves, machine.key, Model.formatMachine(machine))
+    connect(known || machine)
+  }
+
+  function saveMachine(key) {
+    var machine = Model.parseMachine(saves[key])
+    saves = Model.withEntry(saves, key, undefined)
+    if (!machine) return
+    persistSettings({ machines: Model.addMachine(machinesText, machine) })
+    showToast(Model.savedText(machine), false)
+  }
+
+  // Persist inline settings on this widget's shell.json entry, the way the
+  // clock stores its format, so they survive a shell restart. The machines
+  // live there too, which is why a quick connect and editing the file are
+  // the same thing.
+  function persistSettings(changes) {
+    var entry = { id: root.moduleName }
+    for (var k in root.settings) if (k !== "id") entry[k] = root.settings[k]
+    for (var key in changes) entry[key] = changes[key]
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  // Width of a machines table column in a row `total` wide; the machine's
+  // name takes what the fixed columns and the gaps leave.
+  function columnWidth(key, total) {
+    if (key !== "host") return columnWidths[key]
+    var gaps = Style.space(8) * Model.COLUMNS.length
+    return Math.max(0, total - stripeWidth - gaps - columnWidths.group - columnWidths.user - columnWidths.port - columnWidths.ping)
+  }
+
+  function setSort(key) {
+    sort = Model.nextSort(sort, key)
+  }
+
+  function startQuickConnect() {
+    Qt.callLater(function() { quickField.forceActiveFocus() })
+  }
+
+  function stopQuickConnect() {
+    quickField.text = ""
+    Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
+  }
+
+  function moveCursor(delta) {
+    if (!cursorActive) { cursorActive = true; return }
+    var n = cursorCount
+    if (n === 0) return
+    cursorIndex = ((cursorIndex + delta) % n + n) % n
+  }
+
+  function activateCursor() {
+    if (!cursorActive) return
+    if (cursorIndex < sessions.length) {
+      focusSession(sessions[cursorIndex])
+      return
+    }
+    connect(rows[cursorIndex - sessions.length])
+  }
+
+  function closeCursor() {
+    if (cursorActive && cursorIndex < sessions.length) closeSession(sessions[cursorIndex])
+  }
+
+  IpcHandler {
+    target: "joamag.remote"
+
+    function open(): void { root.open() }
+    function close(): void { root.close() }
+    function show(): void { root.open() }
+    function hide(): void { root.close() }
+    function toggle(): void { root.toggle() }
+    function refresh(): void { root.refresh(); root.check() }
+    function version(): string { return "0.1.0" }
+  }
+
+  onOpenedChanged: {
+    if (opened) {
+      now = Date.now()
+      refresh()
+      check()
+      cursorActive = false
+      cursorIndex = 0
+    }
+  }
+
+  implicitWidth: button.implicitWidth
+  implicitHeight: button.implicitHeight
+
+  Process {
+    id: listProc
+    command: [root.scriptPath, "list"]
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applyList(text) }
+  }
+
+  Process {
+    id: checkProc
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applyCheck(text) }
+    onExited: root.checking = false
+  }
+
+  Process {
+    id: actionProc
+    stdout: StdioCollector { id: actionOut; waitForEnd: true }
+    onExited: {
+      var error = Model.actionError(actionOut.text)
+      if (error !== "") root.showToast(error, true)
+      else if (root.closing) root.showToast(Model.closedText(root.closing), false)
+      root.closing = null
+      root.refresh()
+    }
+  }
+
+  Process {
+    id: dismissProc
+    onExited: root.refresh()
+  }
+
+  // The bar count follows the viewers every few seconds; the popup, and a
+  // connection on its way, follow them every second.
+  Timer {
+    interval: (root.opened || root.hasPending ? 1 : 5) * 1000
+    running: true
+    repeat: true
+    triggeredOnStart: true
+    onTriggered: root.refresh()
+  }
+
+  Timer {
+    interval: 1000
+    running: root.opened && root.sessions.length > 0
+    repeat: true
+    onTriggered: root.now = Date.now()
+  }
+
+  Timer {
+    id: toastTimer
+    interval: 4500
+    onTriggered: root.toastText = ""
+  }
+
+  WidgetButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: root.barText
+    dimmed: root.loaded && !root.ok
+    fontSize: Style.font.body
+    horizontalMargin: root.sessions.length > 0 && !root.vertical ? 8.75 : 6
+    fixedWidth: root.sessions.length > 0 && !root.vertical ? -1 : Style.bar.iconSlot
+    tooltipText: root.opened ? "" : Model.tooltip(root.sessions.length, root.machines, root.checks)
+
+    onPressed: function(b) {
+      if (b === Qt.MiddleButton) {
+        root.refresh()
+        root.check()
+      } else root.toggle()
+    }
+  }
+
+  KeyboardPanel {
+    id: panel
+    anchorItem: button
+    owner: root
+    bar: root.bar
+    open: root.opened
+    focusTarget: keyCatcher
+    contentWidth: panel.fittedContentWidth(Style.space(540))
+    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+
+    PanelKeyCatcher {
+      id: keyCatcher
+      anchors.fill: parent
+      blocked: quickField.activeFocus
+      onMoveRequested: function(dx, dy) { root.moveCursor(dx !== 0 ? dx : dy) }
+      onActivateRequested: root.activateCursor()
+      onDeleteRequested: root.closeCursor()
+      onCloseRequested: root.close()
+      onTabRequested: function(direction) { root.switchPanel(direction) }
+      onTextKey: function(text) {
+        if (text === "r") root.check()
+        else if (text === "a") root.startQuickConnect()
+        else if (text === "x") root.closeCursor()
+      }
+
+      Column {
+        id: column
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        spacing: Style.space(14)
+
+        // ---------- Hero: monitor · title/status · open sessions ----------
+        Item {
+          width: parent.width
+          implicitHeight: Math.max(heroIcon.implicitHeight, heroLabels.implicitHeight, heroValue.implicitHeight)
+
+          Text {
+            id: heroIcon
+            textFormat: Text.PlainText
+            text: Model.ICON
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.display
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+          }
+
+          Column {
+            id: heroLabels
+            anchors.left: heroIcon.right
+            anchors.leftMargin: Style.space(14)
+            anchors.right: heroValue.left
+            anchors.rightMargin: Style.space(10)
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(2)
+
+            Text {
+              text: "Remote desktops"
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.title
+              font.bold: true
+              elide: Text.ElideRight
+              width: parent.width
+            }
+
+            Text {
+              textFormat: Text.PlainText
+              text: Model.heroStatus(root.sessions, root.machines, root.checks, root.checking)
+              color: Qt.darker(root.foreground, 1.4)
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              font.letterSpacing: 1.2
+              elide: Text.ElideRight
+              width: parent.width
+            }
+          }
+
+          Text {
+            id: heroValue
+            textFormat: Text.PlainText
+            text: root.ok ? String(root.sessions.length) : "—"
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.displayLarge
+            font.bold: true
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+          }
+        }
+
+        // ---------- Unavailable: what is missing and how to get it ----------
+        Column {
+          visible: root.loaded && !root.ok
+          width: parent.width
+          spacing: Style.space(10)
+
+          Text {
+            textFormat: Text.PlainText
+            text: Model.stateTitle(root.snapshot)
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            font.bold: true
+            wrapMode: Text.WordWrap
+            width: parent.width
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            text: Model.stateDetail(root.snapshot)
+            visible: text !== ""
+            color: root.foreground
+            opacity: 0.7
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+            width: parent.width
+          }
+        }
+
+        // ---------- Open sessions ----------
+        Column {
+          visible: root.ok
+          width: parent.width
+          spacing: Style.space(4)
+
+          PanelSectionHeader {
+            text: "OPEN SESSIONS"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          Text {
+            visible: root.sessions.length === 0
+            text: "No viewer open. Click a machine below."
+            color: root.foreground
+            opacity: 0.6
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+            width: parent.width
+          }
+
+          Repeater {
+            model: root.sessions
+
+            SessionRow {
+              required property var modelData
+              required property int index
+              width: parent.width
+              session: modelData
+              rowIndex: index
+            }
+          }
+        }
+
+        // ---------- Machines ----------
+        Column {
+          visible: root.ok
+          width: parent.width
+          spacing: Style.space(4)
+
+          PanelSectionHeader {
+            text: "MACHINES"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          Text {
+            visible: root.machines.length === 0
+            text: "No machines yet. List them in this widget's machines setting, or connect to one below and it is saved there."
+            color: root.foreground
+            opacity: 0.6
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+            width: parent.width
+          }
+
+          // Column headers: a click sorts by that column, again to reverse.
+          Row {
+            visible: root.machines.length > 0
+            width: parent.width
+            spacing: Style.space(8)
+
+            Item { width: root.stripeWidth; height: 1 }
+
+            Repeater {
+              model: Model.COLUMNS
+
+              HeaderCell {
+                required property var modelData
+                column: modelData
+                width: root.columnWidth(modelData.key, parent.width)
+              }
+            }
+          }
+
+          Repeater {
+            model: root.rows
+
+            MachineRow {
+              required property var modelData
+              required property int index
+              width: parent.width
+              machine: modelData
+              rowIndex: root.sessions.length + index
+            }
+          }
+        }
+
+        // ---------- Quick connect + the last note ----------
+        PanelSeparator { foreground: root.foreground }
+
+        Row {
+          id: quickRow
+          visible: root.ok
+          width: parent.width
+          spacing: Style.space(6)
+
+          TextField {
+            id: quickField
+            width: parent.width - quickButton.width - parent.spacing
+            placeholderText: "Quick connect: user@host[:port]"
+            foreground: root.foreground
+            font.family: root.fontFamily
+
+            Keys.onPressed: function(event) {
+              if (event.key === Qt.Key_Escape) {
+                root.stopQuickConnect()
+                event.accepted = true
+              } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                root.quickConnect()
+                event.accepted = true
+              }
+            }
+          }
+
+          Button {
+            id: quickButton
+            width: Style.space(110)
+            height: quickField.height
+            iconText: "󱘖"
+            iconSize: Style.font.title
+            text: "Connect"
+            tooltipText: "Connect, and save the machine once its viewer opens"
+            fontSize: Style.font.bodySmall
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            bordered: true
+            onClicked: root.quickConnect()
+          }
+        }
+
+        Text {
+          visible: root.toastText !== ""
+          textFormat: Text.PlainText
+          text: root.toastText
+          color: root.toastError ? Color.urgent : root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+          width: parent.width
+        }
+      }
+    }
+  }
+
+  // A column header: its label, and an arrow while the table sorts by it.
+  component HeaderCell: Item {
+    id: cell
+    required property var column
+    readonly property bool sorted: root.sort.key === column.key
+
+    implicitHeight: headerLabel.implicitHeight + Style.space(4)
+
+    Text {
+      id: headerLabel
+      textFormat: Text.PlainText
+      text: cell.column.label.toUpperCase() + (cell.sorted ? (root.sort.dir < 0 ? " ↓" : " ↑") : "")
+      color: root.foreground
+      opacity: cell.sorted ? 0.9 : 0.55
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+      font.bold: true
+      font.letterSpacing: 1.2
+      horizontalAlignment: cell.column.key === "ping" ? Text.AlignRight : Text.AlignLeft
+      elide: Text.ElideRight
+      width: parent.width
+      anchors.verticalCenter: parent.verticalCenter
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      cursorShape: Qt.PointingHandCursor
+      onClicked: root.setSort(cell.column.key)
+    }
+  }
+
+  // One open viewer: its machine and tunnel, how long it has been open, and
+  // Focus / Close. Click or Enter focuses, x or Delete closes.
+  component SessionRow: CursorSurface {
+    id: srow
+    required property var session
+    required property int rowIndex
+
+    hasCursor: root.cursorActive && root.cursorIndex === rowIndex
+    current: true
+    foreground: root.foreground
+    implicitHeight: sinner.implicitHeight + Style.spacing.xl
+
+    Row {
+      id: sinner
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(6)
+      anchors.rightMargin: Style.space(6)
+      spacing: Style.space(8)
+
+      Text {
+        textFormat: Text.PlainText
+        text: srow.session.phase === "open" ? Model.ICON : "󰑐"
+        color: Color.accent
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.title
+        width: Style.space(22)
+        horizontalAlignment: Text.AlignHCenter
+        anchors.verticalCenter: parent.verticalCenter
+
+        RotationAnimation on rotation {
+          from: 0
+          to: 360
+          duration: 900
+          loops: Animation.Infinite
+          running: srow.session.phase !== "open"
+          onRunningChanged: if (!running) rotation = 0
+        }
+      }
+
+      Column {
+        width: parent.width - Style.space(22) - sessionTime.width - focusButton.width - closeButton.width - parent.spacing * 4
+        spacing: Style.space(1)
+        anchors.verticalCenter: parent.verticalCenter
+
+        Text {
+          textFormat: Text.PlainText
+          text: Model.hostOf(srow.session.target)
+          color: root.foreground
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.body
+          font.bold: true
+          elide: Text.ElideRight
+          width: parent.width
+        }
+
+        Text {
+          textFormat: Text.PlainText
+          text: srow.session.phase === "open" ? Model.tunnelText(srow.session) : "opening the tunnel"
+          color: root.foreground
+          opacity: 0.55
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          elide: Text.ElideRight
+          width: parent.width
+        }
+      }
+
+      Text {
+        id: sessionTime
+        textFormat: Text.PlainText
+        text: Model.elapsedText(srow.session.started, root.now)
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: true
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Button {
+        id: focusButton
+        width: Style.space(76)
+        height: Style.spacing.controlHeight
+        anchors.verticalCenter: parent.verticalCenter
+        enabled: srow.session.viewerPid > 0
+        iconText: "󰊓"
+        text: "Focus"
+        tooltipText: "Bring the viewer to the front"
+        fontSize: Style.font.caption
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        bordered: true
+        onClicked: root.focusSession(srow.session)
+      }
+
+      Button {
+        id: closeButton
+        width: Style.space(76)
+        height: Style.spacing.controlHeight
+        anchors.verticalCenter: parent.verticalCenter
+        iconText: "󰅖"
+        text: "Close"
+        tooltipText: "Close the viewer and its tunnel"
+        fontSize: Style.font.caption
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        bordered: true
+        onClicked: root.closeSession(srow.session)
+      }
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      z: -1
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onContainsMouseChanged: if (containsMouse) {
+        root.cursorActive = true
+        root.cursorIndex = srow.rowIndex
+      }
+      onClicked: root.focusSession(srow.session)
+    }
+  }
+
+  // One machine: a stripe for its state, then the table's columns. Click or
+  // Enter connects, or focuses its viewer when one is open.
+  component MachineRow: CursorSurface {
+    id: mrow
+    required property var machine
+    required property int rowIndex
+
+    readonly property string machineState: Model.machineState(machine, root.checks, root.sessions, root.pending, root.checking)
+    readonly property var session: Model.sessionFor(root.sessions, machine)
+    readonly property var check: root.checks ? root.checks[machine.target] : null
+
+    hasCursor: root.cursorActive && root.cursorIndex === rowIndex
+    current: false
+    foreground: root.foreground
+    implicitHeight: minner.implicitHeight + Style.spacing.lg
+    opacity: machineState === "offline" ? 0.6 : 1.0
+
+    Row {
+      id: minner
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      spacing: Style.space(8)
+
+      Rectangle {
+        width: root.stripeWidth
+        height: mrow.height
+        anchors.verticalCenter: parent.verticalCenter
+        color: mrow.machineState === "open" ? Color.accent : (mrow.machineState === "online" ? root.foreground : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.2))
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        text: mrow.machine.host
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        elide: Text.ElideRight
+        width: root.columnWidth("host", minner.width)
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        text: mrow.machine.group !== "" ? mrow.machine.group : "–"
+        color: root.foreground
+        opacity: 0.7
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        elide: Text.ElideRight
+        width: root.columnWidths.group
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        text: mrow.machine.user !== "" ? mrow.machine.user : "ssh config"
+        color: root.foreground
+        opacity: mrow.machine.user !== "" ? 0.7 : 0.45
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        elide: Text.ElideRight
+        width: root.columnWidths.user
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        text: String(mrow.machine.port)
+        color: root.foreground
+        opacity: 0.7
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        width: root.columnWidths.port
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        text: Model.statusText(mrow.machineState, mrow.check, mrow.session, root.now)
+        color: mrow.machineState === "open" ? Color.accent : (mrow.machineState === "offline" ? Color.urgent : root.foreground)
+        opacity: mrow.machineState === "open" || mrow.machineState === "offline" ? 1.0 : 0.7
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        font.bold: mrow.machineState === "open"
+        horizontalAlignment: Text.AlignRight
+        elide: Text.ElideRight
+        width: root.columnWidths.ping
+        anchors.verticalCenter: parent.verticalCenter
+      }
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      hoverEnabled: true
+      cursorShape: Qt.PointingHandCursor
+      onContainsMouseChanged: if (containsMouse) {
+        root.cursorActive = true
+        root.cursorIndex = mrow.rowIndex
+      }
+      onClicked: root.connect(mrow.machine)
+    }
+  }
+}

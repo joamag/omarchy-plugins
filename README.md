@@ -18,6 +18,7 @@ A collection of plugins for the [Omarchy](https://omarchy.org) shell (Omarchy 4.
 | [`joamag.screenoff`](plugins/joamag.screenoff/) | service | Turns the displays off after a period of idle while Stay Awake is on, or right away from a System menu row; any input turns them back on |
 | [`joamag.rgb`](plugins/joamag.rgb/) | bar-widget | Case, graphics card and other OpenRGB lighting: on / off, brightness and colour per device, put back when the shell starts |
 | [`joamag.files`](plugins/joamag.files/) | bar-widget | File navigator with tabs, list / grid / columns views, previews of pictures, PDFs and videos, archives as folders, copy and move with progress, Trash, drives and bookmarks; pops out into a window |
+| [`joamag.remote`](plugins/joamag.remote/) | bar-widget | Open sessions in the bar, popup with every machine and whether it answers; a click opens TigerVNC through an SSH tunnel that closes with the viewer |
 
 ## Development
 
