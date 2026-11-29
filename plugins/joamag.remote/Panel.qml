@@ -775,19 +775,22 @@ Panel {
     implicitHeight: minner.implicitHeight + Style.spacing.lg
     opacity: machineState === "offline" ? 0.6 : 1.0
 
+    // Outside the columns' row, whose height it would otherwise follow and set.
+    Rectangle {
+      anchors.left: parent.left
+      anchors.top: parent.top
+      anchors.bottom: parent.bottom
+      width: root.stripeWidth
+      color: mrow.machineState === "open" ? Color.accent : (mrow.machineState === "online" ? root.foreground : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.2))
+    }
+
     Row {
       id: minner
       anchors.left: parent.left
       anchors.right: parent.right
+      anchors.leftMargin: root.stripeWidth + spacing
       anchors.verticalCenter: parent.verticalCenter
       spacing: Style.space(8)
-
-      Rectangle {
-        width: root.stripeWidth
-        height: mrow.height
-        anchors.verticalCenter: parent.verticalCenter
-        color: mrow.machineState === "open" ? Color.accent : (mrow.machineState === "online" ? root.foreground : Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.2))
-      }
 
       Text {
         textFormat: Text.PlainText
@@ -796,7 +799,7 @@ Panel {
         font.family: root.fontFamily
         font.pixelSize: Style.font.bodySmall
         elide: Text.ElideRight
-        width: root.columnWidth("host", minner.width)
+        width: root.columnWidth("host", mrow.width)
         anchors.verticalCenter: parent.verticalCenter
       }
 
