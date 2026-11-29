@@ -34,6 +34,10 @@ Panel {
   property real now: Date.now()
   property bool cursorActive: false
   property int cursorIndex: 0
+  // The row the cursor is on, so it stays there when rows come, go or move.
+  property string cursorKey: ""
+  // A check asked for while one runs, started once it is done.
+  property bool checkAgain: false
   property string toastText: ""
   property bool toastError: false
   // The session a close is running against, for the note once it is done.
@@ -51,6 +55,7 @@ Panel {
   readonly property bool loaded: snapshot !== null
   readonly property bool ok: Model.isOk(snapshot)
   readonly property var sessions: Model.activeSessions(snapshot)
+  readonly property int openCount: Model.openCount(sessions)
   readonly property var rows: Model.sortMachines(machines, sort, checks)
   readonly property var suggestions: welcoming ? Model.suggestionRows(hosts, machines) : []
   readonly property bool hasPending: Object.keys(pending).length > 0
@@ -58,8 +63,8 @@ Panel {
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
-  readonly property string barText: Model.barText(sessions.length, vertical)
-  readonly property real openPanelIndicatorWidth: sessions.length > 0 && !vertical ? button.labelWidth : 0
+  readonly property string barText: Model.barText(openCount, vertical)
+  readonly property real openPanelIndicatorWidth: openCount > 0 && !vertical ? button.labelWidth : 0
 
   // Fixed columns of the machines table; the machine's name takes the rest.
   readonly property real stripeWidth: Style.space(3)
@@ -70,16 +75,26 @@ Panel {
     ping: Style.space(72)
   })
 
+  // The suggestions and the machines scroll past this height, following
+  // the keyboard cursor.
+  readonly property real listMaxHeight: Style.space(300)
+
   // Keyboard cursor walks the open sessions first, then the suggested hosts
   // on the welcome panel, then the machines.
-  readonly property int cursorCount: sessions.length + suggestions.length + rows.length
+  readonly property var cursorKeys: Model.cursorKeys(sessions, suggestions, rows)
+  readonly property int cursorCount: cursorKeys.length
+
+  onCursorKeysChanged: followCursor()
 
   function refresh() {
     if (!listProc.running) listProc.running = true
   }
 
   function check() {
-    if (checkProc.running) return
+    if (checkProc.running) {
+      checkAgain = true
+      return
+    }
     var targets = Model.checkTargets(machines)
     if (targets.length === 0) {
       checks = ({})
@@ -133,16 +148,16 @@ Panel {
     }
 
     // A failure is shown while the popup is open and then forgotten; one
-    // that happens with the popup closed waits for it to open.
+    // that happens with the popup closed waits for it to open, and the next
+    // waits for the one on screen to be read. A retry still on its way keeps
+    // the entry it saves.
     var failed = Model.failedSessions(next)
-    if (opened && failed.length > 0 && !dismissProc.running) {
-      saves = Model.withEntry(saves, failed[0].key, undefined)
+    if (opened && failed.length > 0 && !dismissProc.running && !(toastError && toastTimer.running)) {
+      if (pending[failed[0].key] === undefined) saves = Model.withEntry(saves, failed[0].key, undefined)
       showToast(Model.failedText(failed[0]), true)
       dismissProc.command = [scriptPath, "dismiss", String(failed[0].port)]
       dismissProc.running = true
     }
-
-    if (cursorIndex >= cursorCount) cursorIndex = Math.max(0, cursorCount - 1)
   }
 
   function showToast(text, error) {
@@ -161,7 +176,7 @@ Panel {
       return
     }
     if (pending[machine.key] !== undefined) return
-    var found = checks ? checks[machine.target] : null
+    var found = Model.checkFor(checks, machine.target)
     if (found && found.state === "offline") {
       showToast(Model.unreachableText(machine), true)
       return
@@ -181,7 +196,7 @@ Panel {
   function closeSession(session) {
     if (!session || actionProc.running) return
     closing = session
-    actionProc.command = [scriptPath, "close", String(session.port)]
+    actionProc.command = [scriptPath, "close", String(session.port), String(Math.floor(session.started / 1000))]
     actionProc.running = true
   }
 
@@ -244,11 +259,30 @@ Panel {
     Qt.callLater(function() { if (keyCatcher) keyCatcher.forceActiveFocus() })
   }
 
+  function setCursor(index) {
+    cursorActive = true
+    cursorIndex = index
+    cursorKey = cursorKeys[index] || ""
+  }
+
+  // The cursor stays on its row when rows come, go or move, and lets go when
+  // its row is gone, so a key never acts on a row it was not on.
+  function followCursor() {
+    if (!cursorActive) return
+    var index = cursorKeys.indexOf(cursorKey)
+    if (index < 0) {
+      cursorActive = false
+      cursorIndex = 0
+    } else {
+      cursorIndex = index
+    }
+  }
+
   function moveCursor(delta) {
-    if (!cursorActive) { cursorActive = true; return }
+    if (!cursorActive) { setCursor(cursorIndex); return }
     var n = cursorCount
     if (n === 0) return
-    cursorIndex = ((cursorIndex + delta) % n + n) % n
+    setCursor(((cursorIndex + delta) % n + n) % n)
   }
 
   function activateCursor() {
@@ -313,7 +347,13 @@ Panel {
   Process {
     id: checkProc
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applyCheck(text) }
-    onExited: root.checking = false
+    onExited: {
+      root.checking = false
+      if (root.checkAgain) {
+        root.checkAgain = false
+        Qt.callLater(root.check)
+      }
+    }
   }
 
   Process {
@@ -363,9 +403,9 @@ Panel {
     text: root.barText
     dimmed: root.loaded && !root.ok
     fontSize: Style.font.body
-    horizontalMargin: root.sessions.length > 0 && !root.vertical ? 8.75 : 6
-    fixedWidth: root.sessions.length > 0 && !root.vertical ? -1 : Style.bar.iconSlot
-    tooltipText: root.opened ? "" : Model.tooltip(root.sessions.length, root.machines, root.checks)
+    horizontalMargin: root.openCount > 0 && !root.vertical ? 8.75 : 6
+    fixedWidth: root.openCount > 0 && !root.vertical ? -1 : Style.bar.iconSlot
+    tooltipText: root.opened ? "" : Model.tooltip(root.openCount, root.machines, root.checks)
 
     onPressed: function(b) {
       if (b === Qt.MiddleButton) {
@@ -397,7 +437,6 @@ Panel {
       onTextKey: function(text) {
         if (text === "r") root.check()
         else if (text === "a") root.startQuickConnect()
-        else if (text === "x") root.closeCursor()
       }
 
       Column {
@@ -458,7 +497,7 @@ Panel {
           Text {
             id: heroValue
             textFormat: Text.PlainText
-            text: root.ok ? String(root.sessions.length) : "—"
+            text: root.ok ? String(root.openCount) : "—"
             color: root.foreground
             font.family: root.fontFamily
             font.pixelSize: Style.font.displayLarge
@@ -545,13 +584,22 @@ Panel {
             width: parent.width
           }
 
-          Repeater {
+          ListView {
+            id: suggestionList
+            width: parent.width
+            height: Math.min(contentHeight, root.listMaxHeight)
+            clip: true
+            spacing: Style.space(4)
+            boundsBehavior: Flickable.StopAtBounds
             model: root.suggestions
+            // Follows the keyboard cursor so j / k never walk out of view.
+            currentIndex: root.cursorActive && root.cursorIndex >= root.sessions.length && root.cursorIndex < root.sessions.length + root.suggestions.length ? root.cursorIndex - root.sessions.length : -1
+            onCurrentIndexChanged: if (currentIndex >= 0 && currentIndex < count) positionViewAtIndex(currentIndex, ListView.Contain)
 
-            SuggestionRow {
+            delegate: SuggestionRow {
               required property var modelData
               required property int index
-              width: parent.width
+              width: suggestionList.width
               row: modelData
               rowIndex: root.sessions.length + index
             }
@@ -636,13 +684,22 @@ Panel {
             }
           }
 
-          Repeater {
+          ListView {
+            id: machineList
+            width: parent.width
+            height: Math.min(contentHeight, root.listMaxHeight)
+            clip: true
+            spacing: Style.space(4)
+            boundsBehavior: Flickable.StopAtBounds
             model: root.rows
+            // Follows the keyboard cursor so j / k never walk out of view.
+            currentIndex: root.cursorActive && root.cursorIndex >= root.sessions.length + root.suggestions.length ? root.cursorIndex - root.sessions.length - root.suggestions.length : -1
+            onCurrentIndexChanged: if (currentIndex >= 0 && currentIndex < count) positionViewAtIndex(currentIndex, ListView.Contain)
 
-            MachineRow {
+            delegate: MachineRow {
               required property var modelData
               required property int index
-              width: parent.width
+              width: machineList.width
               machine: modelData
               rowIndex: root.sessions.length + root.suggestions.length + index
             }
@@ -854,10 +911,7 @@ Panel {
       z: -1
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
-      onContainsMouseChanged: if (containsMouse) {
-        root.cursorActive = true
-        root.cursorIndex = srow.rowIndex
-      }
+      onContainsMouseChanged: if (containsMouse) root.setCursor(srow.rowIndex)
       onClicked: root.focusSession(srow.session)
     }
   }
@@ -940,10 +994,7 @@ Panel {
       z: -1
       hoverEnabled: true
       cursorShape: hrow.row.added ? Qt.ArrowCursor : Qt.PointingHandCursor
-      onContainsMouseChanged: if (containsMouse) {
-        root.cursorActive = true
-        root.cursorIndex = hrow.rowIndex
-      }
+      onContainsMouseChanged: if (containsMouse) root.setCursor(hrow.rowIndex)
       onClicked: root.addSuggestion(hrow.row)
     }
   }
@@ -957,7 +1008,7 @@ Panel {
 
     readonly property string machineState: Model.machineState(machine, root.checks, root.sessions, root.pending, root.checking)
     readonly property var session: Model.sessionFor(root.sessions, machine)
-    readonly property var check: root.checks ? root.checks[machine.target] : null
+    readonly property var check: Model.checkFor(root.checks, machine.target)
 
     hasCursor: root.cursorActive && root.cursorIndex === rowIndex
     current: false
@@ -1047,10 +1098,7 @@ Panel {
       anchors.fill: parent
       hoverEnabled: true
       cursorShape: Qt.PointingHandCursor
-      onContainsMouseChanged: if (containsMouse) {
-        root.cursorActive = true
-        root.cursorIndex = mrow.rowIndex
-      }
+      onContainsMouseChanged: if (containsMouse) root.setCursor(mrow.rowIndex)
       onClicked: root.connect(mrow.machine)
     }
   }

@@ -97,15 +97,15 @@ function checkTargets(machines) {
   return out
 }
 
-// remote.sh check emits "machine<TAB>target<TAB>online|offline<TAB>ms" per
-// machine; read into { target: { state, ms } }.
+// remote.sh check emits "machine<TAB>target<TAB>online|offline|proxied<TAB>
+// ms" per machine; read into { target: { state, ms } }.
 function parseCheck(raw) {
   var out = {}
   var lines = String(raw || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
     var parts = lines[i].split("\t")
     if (parts[0] !== "machine" || parts.length < 3) continue
-    if (parts[2] !== "online" && parts[2] !== "offline") continue
+    if (parts[2] !== "online" && parts[2] !== "offline" && parts[2] !== "proxied") continue
     var ms = parts[2] === "online" && /^\d+$/.test(parts[3] || "") ? Number(parts[3]) : null
     out[parts[1]] = { state: parts[2], ms: ms }
   }
@@ -155,6 +155,17 @@ function actionError(raw) {
   return ""
 }
 
+// An own entry of a map keyed by names the user wrote, so an alias such as
+// "constructor" is never mistaken for what every object inherits.
+function has(map, key) {
+  return !!map && Object.prototype.hasOwnProperty.call(map, key)
+}
+
+// What the last check found for a target, or null.
+function checkFor(checks, target) {
+  return has(checks, target) ? checks[target] : null
+}
+
 // remote.sh hosts emits "host<TAB>name<TAB>config|known_hosts" per host this
 // user already reaches over SSH; each name once, the first source kept.
 function parseHosts(raw) {
@@ -163,7 +174,7 @@ function parseHosts(raw) {
   var lines = String(raw || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
     var parts = lines[i].split("\t")
-    if (parts[0] !== "host" || parts.length < 3 || !HOST_PATTERN.test(parts[1]) || seen[parts[1]]) continue
+    if (parts[0] !== "host" || parts.length < 3 || !HOST_PATTERN.test(parts[1]) || has(seen, parts[1])) continue
     seen[parts[1]] = true
     out.push({ name: parts[1], source: parts[2] === "config" ? "config" : "known_hosts" })
   }
@@ -172,6 +183,11 @@ function parseHosts(raw) {
 
 function isOk(snapshot) {
   return !!snapshot && snapshot.state === "ok"
+}
+
+// Sessions whose viewer is up: the ones the bar counts.
+function openCount(sessions) {
+  return sessions.filter(function(s) { return s.phase === "open" }).length
 }
 
 // Sessions with a tunnel up or on its way, oldest first.
@@ -191,21 +207,21 @@ function sessionFor(sessions, machine) {
   return null
 }
 
-// open | connecting | checking | online | offline | unknown, in that order
-// of precedence: a session says more than a check.
+// open | connecting | checking | online | offline | proxied | unknown, in
+// that order of precedence: a session says more than a check.
 function machineState(machine, checks, sessions, pending, checking) {
   var session = sessionFor(sessions, machine)
   if (session) return session.phase === "open" ? "open" : "connecting"
-  if (pending && pending[machine.key] !== undefined) return "connecting"
+  if (has(pending, machine.key)) return "connecting"
   if (checking) return "checking"
-  var check = checks ? checks[machine.target] : null
+  var check = checkFor(checks, machine.target)
   return check ? check.state : "unknown"
 }
 
 function onlineCount(machines, checks) {
   var n = 0
   for (var i = 0; i < machines.length; i++) {
-    var check = checks ? checks[machines[i].target] : null
+    var check = checkFor(checks, machines[i].target)
     if (check && check.state === "online") n++
   }
   return n
@@ -215,7 +231,7 @@ function onlineCount(machines, checks) {
 // did not answer, or were not checked, last.
 function sortValue(machine, key, checks) {
   if (key === "ping") {
-    var check = checks ? checks[machine.target] : null
+    var check = checkFor(checks, machine.target)
     return check && check.state === "online" && check.ms !== null ? check.ms : Infinity
   }
   if (key === "port") return machine.port
@@ -278,6 +294,7 @@ function statusText(state, check, session, now) {
   case "checking": return "checking"
   case "online": return check && check.ms !== null ? check.ms + " ms" : "online"
   case "offline": return "offline"
+  case "proxied": return "via proxy"
   default: return "–"
   }
 }
@@ -303,7 +320,8 @@ function heroStatus(sessions, machines, checks, checking) {
   if (machines.length === 0 && sessions.length === 0) return "NO MACHINES"
   if (checking) return "CHECKING " + machines.length + " " + (machines.length === 1 ? "MACHINE" : "MACHINES")
   var parts = []
-  if (sessions.length > 0) parts.push(sessions.length + " OPEN")
+  var open = openCount(sessions)
+  if (open > 0) parts.push(open + " OPEN")
   if (checks) parts.push(onlineCount(machines, checks) + " ONLINE")
   parts.push(machines.length + " " + (machines.length === 1 ? "MACHINE" : "MACHINES"))
   return parts.join(" · ")
@@ -371,19 +389,33 @@ function withEntry(map, key, value) {
 
 // Connections asked for but not open yet, keyed by machine, checked against
 // the sessions remote.sh lists: the ones whose viewer is up are opened, the
-// ones that failed or never started are over, and the rest still wait.
+// ones that failed or never started are over, and the rest still wait. Only
+// a session started since the request answers it (to the second remote.sh
+// keeps), so an older failure on the same machine never ends a retry.
 function settlePending(pending, snapshot, now) {
   var out = { pending: {}, opened: [], failed: [], expired: [] }
   var sessions = isOk(snapshot) ? snapshot.sessions : []
   for (var key in pending) {
     var session = null
-    for (var i = 0; i < sessions.length; i++) if (sessions[i].key === key) session = sessions[i]
+    for (var i = 0; i < sessions.length; i++) {
+      if (sessions[i].key === key && sessions[i].started >= pending[key] - 1000) session = sessions[i]
+    }
     if (session && session.phase === "open") out.opened.push(key)
     else if (session && session.phase === "failed") out.failed.push(key)
     else if (!session && now - pending[key] > PENDING_TIMEOUT_MS) out.expired.push(key)
     else out.pending[key] = pending[key]
   }
   return out
+}
+
+// One key per row the keyboard cursor walks, in its order, so the cursor can
+// stay on its row when rows come, go or move.
+function cursorKeys(sessions, suggestions, rows) {
+  var keys = []
+  for (var i = 0; i < sessions.length; i++) keys.push("session:" + sessions[i].port + ":" + sessions[i].started)
+  for (var j = 0; j < suggestions.length; j++) keys.push("host:" + suggestions[j].name)
+  for (var k = 0; k < rows.length; k++) keys.push("machine:" + rows[k].key)
+  return keys
 }
 
 function connectedText(session) {

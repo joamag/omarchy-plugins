@@ -168,6 +168,10 @@ describe("parseCheck", () => {
     assert.equal(Object.keys(checks).length, 7)
   })
 
+  it("reads a machine behind a proxy, which has no time", () => {
+    assert.deepEqual(Model.parseCheck("machine\tjump.hive\tproxied\t\n"), { "jump.hive": { state: "proxied", ms: null } })
+  })
+
   it("skips lines it does not know and a time that is not a number", () => {
     const parsed = Model.parseCheck("noise\nmachine\ta.hive\tmaybe\t3\nmachine\tb.hive\nmachine\tc.hive\tonline\tfast\n")
     assert.deepEqual(parsed, { "c.hive": { state: "online", ms: null } })
@@ -223,6 +227,24 @@ describe("actionError", () => {
   })
 })
 
+describe("has", () => {
+  it("sees own entries only, never what every object inherits", () => {
+    assert.equal(Model.has({ a: 0 }, "a"), true)
+    assert.equal(Model.has({}, "constructor"), false)
+    assert.equal(Model.has({}, "toString"), false)
+    assert.equal(Model.has(null, "a"), false)
+  })
+})
+
+describe("checkFor", () => {
+  it("returns the check of a target, null for one never checked", () => {
+    assert.deepEqual(Model.checkFor(checks, "oak.home"), { state: "online", ms: 4 })
+    assert.equal(Model.checkFor(checks, "new.home"), null)
+    assert.equal(Model.checkFor(checks, "toString"), null)
+    assert.equal(Model.checkFor(null, "oak.home"), null)
+  })
+})
+
 describe("parseHosts", () => {
   it("reads each host once with where it was found first", () => {
     const parsed = Model.parseHosts("host\tdesk.home\tconfig\nhost\tdesk.home\tknown_hosts\nhost\tnas.hive\tknown_hosts\nhost\tpi\tsomething\n")
@@ -231,6 +253,10 @@ describe("parseHosts", () => {
       { name: "nas.hive", source: "known_hosts" },
       { name: "pi", source: "known_hosts" },
     ])
+  })
+
+  it("keeps aliases named like what every object inherits", () => {
+    assert.deepEqual(Model.parseHosts("host\tconstructor\tconfig\nhost\ttoString\tconfig\nhost\tconstructor\tknown_hosts\n").map((h) => h.name), ["constructor", "toString"])
   })
 
   it("skips names remote.sh would refuse and lines it does not know", () => {
@@ -245,6 +271,13 @@ describe("isOk", () => {
     assert.equal(Model.isOk(listed), true)
     assert.equal(Model.isOk(Model.parseList("state\tmissing\n")), false)
     assert.equal(Model.isOk(null), false)
+  })
+})
+
+describe("openCount", () => {
+  it("counts the sessions whose viewer is up, not the ones still opening", () => {
+    assert.equal(Model.openCount(sessions), 1)
+    assert.equal(Model.openCount([]), 0)
   })
 })
 
@@ -284,6 +317,8 @@ describe("machineState", () => {
     assert.equal(Model.machineState(byHost["s1.home"], checks, sessions, null, false), "offline")
     assert.equal(Model.machineState(byHost["s1.home"], null, [], null, false), "unknown")
     assert.equal(Model.machineState(Model.parseMachine("new.hive"), checks, [], {}, false), "unknown")
+    assert.equal(Model.machineState(Model.parseMachine("jump.hive"), { "jump.hive": { state: "proxied", ms: null } }, [], {}, false), "proxied")
+    assert.equal(Model.machineState(Model.parseMachine("toString"), {}, [], {}, false), "unknown")
   })
 })
 
@@ -369,6 +404,7 @@ describe("statusText", () => {
     assert.equal(Model.statusText("online", { state: "online", ms: null }), "online")
     assert.equal(Model.statusText("online", null), "online")
     assert.equal(Model.statusText("offline"), "offline")
+    assert.equal(Model.statusText("proxied"), "via proxy")
     assert.equal(Model.statusText("unknown"), "–")
   })
 })
@@ -393,13 +429,14 @@ describe("stateDetail", () => {
 
 describe("heroStatus", () => {
   it("summarises sessions, the check and the machines", () => {
-    assert.equal(Model.heroStatus(sessions, machines, checks, false), "2 OPEN · 5 ONLINE · 7 MACHINES")
+    assert.equal(Model.heroStatus(sessions, machines, checks, false), "1 OPEN · 5 ONLINE · 7 MACHINES")
+    assert.equal(Model.heroStatus(sessions.slice(1), machines, checks, false), "5 ONLINE · 7 MACHINES")
     assert.equal(Model.heroStatus([], machines, null, false), "7 MACHINES")
     assert.equal(Model.heroStatus(sessions, machines, checks, true), "CHECKING 7 MACHINES")
     assert.equal(Model.heroStatus([], machines.slice(0, 1), null, true), "CHECKING 1 MACHINE")
     assert.equal(Model.heroStatus([], machines.slice(0, 1), {}, false), "0 ONLINE · 1 MACHINE")
     assert.equal(Model.heroStatus([], [], null, false), "NO MACHINES")
-    assert.equal(Model.heroStatus(sessions, [], {}, false), "2 OPEN · 0 ONLINE · 0 MACHINES")
+    assert.equal(Model.heroStatus(sessions, [], {}, false), "1 OPEN · 0 ONLINE · 0 MACHINES")
   })
 })
 
@@ -490,13 +527,19 @@ describe("settlePending", () => {
   const now = 1764410020000
 
   it("opens the ones whose viewer is up and ends the failed ones", () => {
-    const pending = { "joamag@hgomes.hive:5900": now - 2000, "oak.home:5910": now - 2000, "s1.home:5900": now - 2000 }
+    // Each asked for within the second its session started.
+    const pending = { "joamag@hgomes.hive:5900": 1764409808400, "oak.home:5910": 1764410000000, "s1.home:5900": 1764410010900 }
     assert.deepEqual(Model.settlePending(pending, listed, now), {
-      pending: { "oak.home:5910": now - 2000 },
+      pending: { "oak.home:5910": 1764410000000 },
       opened: ["joamag@hgomes.hive:5900"],
       failed: ["s1.home:5900"],
       expired: [],
     })
+  })
+
+  it("keeps a retry waiting when the only session listed for it is an older failure", () => {
+    const pending = { "s1.home:5900": 1764410012000 }
+    assert.deepEqual(Model.settlePending(pending, listed, now), { pending, opened: [], failed: [], expired: [] })
   })
 
   it("waits for a session that has not shown up yet, then gives up on it", () => {
@@ -504,6 +547,20 @@ describe("settlePending", () => {
     assert.deepEqual(Model.settlePending(pending, listed, now), { pending: { "pie2.hive:5900": now - 1000 }, opened: [], failed: [], expired: ["s4.hive:5900"] })
     // A listing that failed tells nothing: the sessions count as not there yet.
     assert.deepEqual(Model.settlePending({ "pie2.hive:5900": now }, Model.parseList(""), now).pending, { "pie2.hive:5900": now })
+  })
+})
+
+describe("cursorKeys", () => {
+  it("names every row the cursor walks, in its order, by what it is", () => {
+    const suggestions = Model.suggestionRows(Model.parseHosts("host\tnew.home\tconfig\n"), machines)
+    assert.deepEqual(Model.cursorKeys(sessions, suggestions, machines.slice(0, 2)), [
+      "session:5901:1764409808000",
+      "session:5902:1764410000000",
+      "host:new.home",
+      "machine:joamag@hgomes.hive:5900",
+      "machine:pie2.hive:5900",
+    ])
+    assert.deepEqual(Model.cursorKeys([], [], []), [])
   })
 })
 
@@ -557,7 +614,8 @@ describe("remote.sh", () => {
   // the local port of its -L forward until killed, or prints FAKE_SSH_ERROR
   // and exits 255 when that is set. vncviewer logs its arguments and the
   // session's state file once it reads open, then lives for
-  // FAKE_VIEWER_SECONDS.
+  // FAKE_VIEWER_SECONDS, past the second remote.sh waits before it counts
+  // the viewer as up; FAKE_VIEWER_ERROR makes it say that and exit at once.
   function fakes(t) {
     const dir = tmpdir(t)
     const state = path.join(dir, "state")
@@ -572,17 +630,21 @@ if [[ -n $FAKE_SSH_ERROR ]]; then
   exit 255
 fi
 for arg; do
-  case "$arg" in *:localhost:*) port=\${arg%%:*} ;; esac
+  case "$arg" in localhost:*:localhost:*) forward=\${arg#localhost:}; port=\${forward%%:*} ;; esac
 done
 exec "${process.execPath}" -e "require('net').createServer().listen(Number(process.argv[1]), '127.0.0.1')" "$port"`)
     fakeCommand(dir, "vncviewer", `
 printf 'vncviewer %s %s\\n' "$$" "$*" >> "$FAKE_LOG"
+if [[ -n $FAKE_VIEWER_ERROR ]]; then
+  printf '%s\\n' "$FAKE_VIEWER_ERROR" >&2
+  exit 1
+fi
 for (( i = 0; i < 40; i++ )); do
   grep -q $'\\topen\\t' "$OMARCHY_REMOTE_STATE"/59[0-9][0-9] 2>/dev/null && break
   sleep 0.05
 done
 cat "$OMARCHY_REMOTE_STATE"/59[0-9][0-9] >> "$FAKE_LOG"
-exec sleep "\${FAKE_VIEWER_SECONDS:-0.2}"`)
+exec sleep "\${FAKE_VIEWER_SECONDS:-1.3}"`)
     const env = { FAKE_LOG: path.join(dir, "log"), OMARCHY_REMOTE_STATE: state }
     const log = () => (fs.existsSync(env.FAKE_LOG) ? fs.readFileSync(env.FAKE_LOG, "utf8").trim().split("\n") : [])
     const files = () => (fs.existsSync(state) ? fs.readdirSync(state).sort() : [])
@@ -697,6 +759,15 @@ exec sleep "\${FAKE_VIEWER_SECONDS:-0.2}"`)
       assert.equal(fs.existsSync(path.join(f.dir, "x")), false)
     })
 
+    it("reports a machine ssh reaches through a proxy without probing it", async (t) => {
+      const f = fakes(t)
+      const port = await closedPort()
+      const run = (config) => runScript("joamag.remote", "remote.sh", ["check", "jump.hive"], { bin: f.dir, env: { ...f.env, FAKE_SSH_CONFIG: `hostname 127.0.0.1\nport ${port}\n${config}` } }).stdout
+      assert.equal(run("proxyjump bastion.hive"), "machine\tjump.hive\tproxied\t\n")
+      assert.equal(run("proxycommand nc %h %p"), "machine\tjump.hive\tproxied\t\n")
+      assert.equal(run("proxyjump none"), "machine\tjump.hive\toffline\t\n")
+    })
+
     it("prints nothing without machines", () => {
       assert.equal(runScript("joamag.remote", "remote.sh", ["check"]).stdout, "")
     })
@@ -765,9 +836,9 @@ exec sleep "\${FAKE_VIEWER_SECONDS:-0.2}"`)
       assert.equal(result.stdout, "")
       const lines = f.log()
       const ssh = lines.find((l) => l.startsWith("ssh "))
-      const port = Number(/-L (\d+):localhost:5900 -- joamag@hgomes\.hive$/.exec(ssh)[1])
+      const port = Number(/-L localhost:(\d+):localhost:5900 -- joamag@hgomes\.hive$/.exec(ssh)[1])
       assert.ok(port >= 5901 && port <= 5999)
-      assert.match(ssh, /-N -n -o ExitOnForwardFailure=yes -o BatchMode=yes/)
+      assert.match(ssh, /-N -n -S none -o ExitOnForwardFailure=yes -o ForkAfterAuthentication=no -o BatchMode=yes /)
       const viewer = lines.find((l) => l.startsWith("vncviewer "))
       assert.ok(viewer.endsWith(` localhost::${port}`))
       // The state the viewer saw as it started: open, with its own pid.
@@ -805,6 +876,15 @@ exec sleep "\${FAKE_VIEWER_SECONDS:-0.2}"`)
       assert.deepEqual(f.files(), [])
     })
 
+    it("fails the session, tunnel closed, when the viewer exits as it starts", async (t) => {
+      const f = fakes(t)
+      runScript("joamag.remote", "remote.sh", ["session", "a.hive", "5900"], { bin: f.dir, env: { ...f.env, FAKE_VIEWER_ERROR: "vncviewer: unable to open display" } })
+      const failed = Model.failedSessions(list(f))
+      assert.equal(failed.length, 1)
+      assert.equal(failed[0].message, "vncviewer: unable to open display")
+      assert.equal(await gone(pidOf(f.log(), "ssh")), true)
+    })
+
     it("says ssh closed when it failed without a word", (t) => {
       const f = fakes(t)
       fakeCommand(f.dir, "ssh", "exit 255")
@@ -831,6 +911,25 @@ exec sleep "\${FAKE_VIEWER_SECONDS:-0.2}"`)
       assert.equal(finished.status, 0)
       assert.equal(await gone(pidOf(lines, "ssh")), true)
       assert.equal(await gone(pidOf(lines, "vncviewer")), true)
+      assert.deepEqual(f.files(), [])
+    })
+
+    it("leaves a newer session on the same port alone when told another one's start", async (t) => {
+      const f = fakes(t)
+      const running = runScriptAsync("joamag.remote", "remote.sh", ["session", "a.hive", "5900"], { bin: f.dir, env: { ...f.env, FAKE_VIEWER_SECONDS: "30" } })
+      let session = null
+      for (let i = 0; i < 100 && !session; i++) {
+        await new Promise((done) => setTimeout(done, 100))
+        session = Model.activeSessions(list(f)).find((s) => s.phase === "open") || null
+      }
+      assert.ok(session, "the session never opened")
+      const started = String(session.started / 1000)
+      const stale = runScript("joamag.remote", "remote.sh", ["close", String(session.port), String(Number(started) - 60)], { bin: f.dir, env: f.env })
+      assert.equal(stale.stdout, `error\tthe session on port ${session.port} already ended\n`)
+      assert.equal(Model.activeSessions(list(f)).length, 1)
+      const closed = runScript("joamag.remote", "remote.sh", ["close", String(session.port), started], { bin: f.dir, env: f.env })
+      assert.equal(closed.stdout, "")
+      assert.equal((await running).status, 0)
       assert.deepEqual(f.files(), [])
     })
 
