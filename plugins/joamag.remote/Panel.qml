@@ -8,8 +8,10 @@ import "Model.js" as Model
 // Monitor icon plus the number of open viewers in the bar; the popup lists
 // the open sessions, every machine with how it answered the check made as the
 // popup opened, and a quick connect field. A click on a machine opens an SSH
-// tunnel and TigerVNC on it, and closing the viewer closes the tunnel. Left
-// click opens, middle click checks the machines again.
+// tunnel and TigerVNC on it, and closing the viewer closes the tunnel. While
+// no machine is set up, the popup opens on a welcome panel offering the hosts
+// already reached over SSH. Left click opens, middle click checks the
+// machines again.
 Panel {
   id: root
   moduleName: "joamag.remote"
@@ -36,6 +38,11 @@ Panel {
   property bool toastError: false
   // The session a close is running against, for the note once it is done.
   property var closing: null
+  // Set as the popup opens with nothing set up, and kept until it closes,
+  // so several suggested hosts can be added one after the other.
+  property bool welcoming: false
+  property var hosts: []
+  property bool hostsLoaded: false
 
   readonly property string scriptPath: String(Qt.resolvedUrl("remote.sh")).replace(/^file:\/\//, "")
   readonly property string machinesText: String(setting("machines", "") || "")
@@ -45,6 +52,7 @@ Panel {
   readonly property bool ok: Model.isOk(snapshot)
   readonly property var sessions: Model.activeSessions(snapshot)
   readonly property var rows: Model.sortMachines(machines, sort, checks)
+  readonly property var suggestions: welcoming ? Model.suggestionRows(hosts, machines) : []
   readonly property bool hasPending: Object.keys(pending).length > 0
   readonly property bool vertical: bar ? bar.vertical : false
   readonly property color foreground: bar ? bar.foreground : Color.foreground
@@ -62,8 +70,9 @@ Panel {
     ping: Style.space(72)
   })
 
-  // Keyboard cursor walks the open sessions first, then the machines.
-  readonly property int cursorCount: sessions.length + rows.length
+  // Keyboard cursor walks the open sessions first, then the suggested hosts
+  // on the welcome panel, then the machines.
+  readonly property int cursorCount: sessions.length + suggestions.length + rows.length
 
   function refresh() {
     if (!listProc.running) listProc.running = true
@@ -79,6 +88,26 @@ Panel {
     checking = true
     checkProc.command = [scriptPath, "check"].concat(targets)
     checkProc.running = true
+  }
+
+  function loadHosts() {
+    if (!hostsProc.running) hostsProc.running = true
+  }
+
+  function applyHosts(raw) {
+    hosts = Model.parseHosts(raw)
+    hostsLoaded = true
+  }
+
+  // A suggested host goes into the machines setting as it is, VNC port 5900,
+  // and is checked with the rest.
+  function addSuggestion(row) {
+    if (!row || row.added) return
+    var machine = Model.parseMachine(row.name)
+    if (!machine) return
+    persistSettings({ machines: Model.addMachine(machinesText, machine) })
+    showToast(Model.addedText(machine), false)
+    Qt.callLater(check)
   }
 
   function applyCheck(raw) {
@@ -228,7 +257,12 @@ Panel {
       focusSession(sessions[cursorIndex])
       return
     }
-    connect(rows[cursorIndex - sessions.length])
+    var suggestion = cursorIndex - sessions.length
+    if (suggestion < suggestions.length) {
+      addSuggestion(suggestions[suggestion])
+      return
+    }
+    connect(rows[suggestion - suggestions.length])
   }
 
   function closeCursor() {
@@ -250,10 +284,14 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       now = Date.now()
+      welcoming = Model.shouldWelcome(machines, sessions)
+      if (welcoming) loadHosts()
       refresh()
       check()
       cursorActive = false
       cursorIndex = 0
+    } else {
+      welcoming = false
     }
   }
 
@@ -264,6 +302,12 @@ Panel {
     id: listProc
     command: [root.scriptPath, "list"]
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applyList(text) }
+  }
+
+  Process {
+    id: hostsProc
+    command: [root.scriptPath, "hosts"]
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applyHosts(text) }
   }
 
   Process {
@@ -454,9 +498,69 @@ Panel {
           }
         }
 
+        // ---------- Welcome: what this is, and hosts to start from ----------
+        Column {
+          visible: root.ok && root.welcoming
+          width: parent.width
+          spacing: Style.space(4)
+
+          Text {
+            textFormat: Text.PlainText
+            text: Model.WELCOME_TITLE
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            font.bold: true
+            wrapMode: Text.WordWrap
+            width: parent.width
+          }
+
+          Text {
+            textFormat: Text.PlainText
+            text: Model.WELCOME_TEXT
+            color: root.foreground
+            opacity: 0.7
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+            width: parent.width
+          }
+
+          Item { width: 1; height: Style.space(8) }
+
+          PanelSectionHeader {
+            text: "FOUND IN YOUR SSH FILES"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+          }
+
+          Text {
+            visible: root.hostsLoaded && root.suggestions.length === 0
+            text: "No hosts in ~/.ssh/config or ~/.ssh/known_hosts. Type one below to connect, and it is saved once its viewer opens."
+            color: root.foreground
+            opacity: 0.6
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+            width: parent.width
+          }
+
+          Repeater {
+            model: root.suggestions
+
+            SuggestionRow {
+              required property var modelData
+              required property int index
+              width: parent.width
+              row: modelData
+              rowIndex: root.sessions.length + index
+            }
+          }
+        }
+
         // ---------- Open sessions ----------
         Column {
-          visible: root.ok
+          visible: root.ok && !(root.welcoming && root.sessions.length === 0)
           width: parent.width
           spacing: Style.space(4)
 
@@ -492,7 +596,7 @@ Panel {
 
         // ---------- Machines ----------
         Column {
-          visible: root.ok
+          visible: root.ok && !(root.welcoming && root.machines.length === 0)
           width: parent.width
           spacing: Style.space(4)
 
@@ -540,7 +644,7 @@ Panel {
               required property int index
               width: parent.width
               machine: modelData
-              rowIndex: root.sessions.length + index
+              rowIndex: root.sessions.length + root.suggestions.length + index
             }
           }
         }
@@ -755,6 +859,92 @@ Panel {
         root.cursorIndex = srow.rowIndex
       }
       onClicked: root.focusSession(srow.session)
+    }
+  }
+
+  // A host found in the SSH files: its name, where it was found, and Add, or
+  // Added once the machines setting has it. Click or Enter adds it.
+  component SuggestionRow: CursorSurface {
+    id: hrow
+    required property var row
+    required property int rowIndex
+
+    hasCursor: root.cursorActive && root.cursorIndex === rowIndex
+    current: false
+    foreground: root.foreground
+    implicitHeight: hinner.implicitHeight + Style.spacing.lg
+
+    Row {
+      id: hinner
+      anchors.left: parent.left
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      anchors.leftMargin: Style.space(6)
+      anchors.rightMargin: Style.space(6)
+      spacing: Style.space(8)
+
+      Text {
+        textFormat: Text.PlainText
+        text: "󰒋"
+        color: root.foreground
+        opacity: 0.7
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.title
+        width: Style.space(22)
+        horizontalAlignment: Text.AlignHCenter
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Text {
+        textFormat: Text.PlainText
+        text: hrow.row.name
+        color: root.foreground
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        elide: Text.ElideRight
+        width: parent.width - Style.space(22) - hsource.width - addButton.width - parent.spacing * 3
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Text {
+        id: hsource
+        textFormat: Text.PlainText
+        text: Model.sourceText(hrow.row.source)
+        color: root.foreground
+        opacity: 0.55
+        font.family: root.fontFamily
+        font.pixelSize: Style.font.caption
+        width: Style.space(80)
+        anchors.verticalCenter: parent.verticalCenter
+      }
+
+      Button {
+        id: addButton
+        width: Style.space(76)
+        height: Style.spacing.controlHeight
+        anchors.verticalCenter: parent.verticalCenter
+        enabled: !hrow.row.added
+        iconText: hrow.row.added ? "󰄬" : "󰐕"
+        text: hrow.row.added ? "Added" : "Add"
+        tooltipText: hrow.row.added ? "" : "Add to your machines, VNC port 5900"
+        fontSize: Style.font.caption
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        bordered: !hrow.row.added
+        onClicked: root.addSuggestion(hrow.row)
+      }
+    }
+
+    MouseArea {
+      anchors.fill: parent
+      z: -1
+      hoverEnabled: true
+      cursorShape: hrow.row.added ? Qt.ArrowCursor : Qt.PointingHandCursor
+      onContainsMouseChanged: if (containsMouse) {
+        root.cursorActive = true
+        root.cursorIndex = hrow.rowIndex
+      }
+      onClicked: root.addSuggestion(hrow.row)
     }
   }
 

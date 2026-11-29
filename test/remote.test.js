@@ -223,6 +223,23 @@ describe("actionError", () => {
   })
 })
 
+describe("parseHosts", () => {
+  it("reads each host once with where it was found first", () => {
+    const parsed = Model.parseHosts("host\tdesk.home\tconfig\nhost\tdesk.home\tknown_hosts\nhost\tnas.hive\tknown_hosts\nhost\tpi\tsomething\n")
+    assert.deepEqual(parsed, [
+      { name: "desk.home", source: "config" },
+      { name: "nas.hive", source: "known_hosts" },
+      { name: "pi", source: "known_hosts" },
+    ])
+  })
+
+  it("skips names remote.sh would refuse and lines it does not know", () => {
+    assert.deepEqual(Model.parseHosts("host\t-oProxyCommand=x\tconfig\nhost\tbad name\tconfig\nhost\tshort\nnoise\n"), [])
+    assert.deepEqual(Model.parseHosts(""), [])
+    assert.deepEqual(Model.parseHosts(undefined), [])
+  })
+})
+
 describe("isOk", () => {
   it("requires the ok state", () => {
     assert.equal(Model.isOk(listed), true)
@@ -345,6 +362,7 @@ describe("tunnelText", () => {
 describe("statusText", () => {
   it("writes each state for the Ping column", () => {
     assert.equal(Model.statusText("open", null, sessions[0], 1764409808000 + 192000), "03:12")
+    assert.equal(Model.statusText("open", null, null, 0), "open")
     assert.equal(Model.statusText("connecting"), "connecting")
     assert.equal(Model.statusText("checking"), "checking")
     assert.equal(Model.statusText("online", checks["oak.home"]), "4 ms")
@@ -430,6 +448,33 @@ describe("focusCommand", () => {
   })
 })
 
+describe("shouldWelcome", () => {
+  it("welcomes only with no machine set up and no session open", () => {
+    assert.equal(Model.shouldWelcome([], []), true)
+    assert.equal(Model.shouldWelcome(machines, []), false)
+    assert.equal(Model.shouldWelcome([], sessions), false)
+  })
+})
+
+describe("suggestionRows", () => {
+  it("marks the hosts the machines setting already has, by name", () => {
+    const hosts = Model.parseHosts("host\thgomes.hive\tknown_hosts\nhost\tnew.home\tconfig\n")
+    assert.deepEqual(Model.suggestionRows(hosts, machines), [
+      { name: "hgomes.hive", source: "known_hosts", added: true },
+      { name: "new.home", source: "config", added: false },
+    ])
+    assert.deepEqual(Model.suggestionRows(hosts, []).map((r) => r.added), [false, false])
+    assert.deepEqual(Model.suggestionRows([], machines), [])
+  })
+})
+
+describe("sourceText", () => {
+  it("names the file a host was found in", () => {
+    assert.equal(Model.sourceText("config"), "ssh config")
+    assert.equal(Model.sourceText("known_hosts"), "known hosts")
+  })
+})
+
 describe("withEntry", () => {
   it("returns a copy with the key set or removed", () => {
     const map = { a: 1, b: 2 }
@@ -500,6 +545,12 @@ describe("savedText", () => {
   })
 })
 
+describe("addedText", () => {
+  it("names the entry as the setting spells it", () => {
+    assert.equal(Model.addedText(Model.parseMachine("desk.home")), "Added desk.home to your machines")
+  })
+})
+
 describe("remote.sh", () => {
   // Stand-ins for ssh and vncviewer. ssh -G answers with FAKE_SSH_CONFIG;
   // anything else is a tunnel: it logs its pid and arguments, then listens on
@@ -553,6 +604,70 @@ exec sleep "\${FAKE_VIEWER_SECONDS:-0.2}"`)
     assert.equal(result.status, 1)
     assert.match(result.stderr, /^Usage: remote\.sh check/)
     assert.equal(result.stdout, "")
+  })
+
+  describe("hosts", () => {
+    // A home of its own with the given ~/.ssh files.
+    function home(t, files) {
+      const dir = tmpdir(t)
+      fs.mkdirSync(path.join(dir, ".ssh"))
+      for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(dir, ".ssh", name), text)
+      return dir
+    }
+
+    it("suggests the config's Host names and the known hosts, the config's first", (t) => {
+      const HOME = home(t, {
+        config: [
+          "Host *",
+          "  IdentityAgent ~/.1password/agent.sock",
+          "Host desk nas.hive !bad.hive *.lan",
+          "  HostName 10.0.0.2",
+          "host lower.home",
+          "# Host commented.home",
+          "Match host other.home",
+          "",
+        ].join("\n"),
+        known_hosts: [
+          "nas.hive ssh-ed25519 AAAA",
+          "oak.home,192.168.1.20 ssh-ed25519 AAAA",
+          "|1|aGFzaGVk|aGFzaA== ssh-ed25519 AAAA",
+          "@cert-authority *.hive ssh-ed25519 AAAA",
+          "[gitlab.stage.hive.pt]:2222 ssh-ed25519 AAAA",
+          "[2001:db8::1]:2222 ssh-ed25519 AAAA",
+          "github.com ssh-ed25519 AAAA",
+          "GitHub.com ssh-rsa AAAA",
+          "ssh.bitbucket.org ssh-rsa AAAA",
+          "localhost ssh-ed25519 AAAA",
+          "-oProxyCommand=x ssh-ed25519 AAAA",
+          "",
+        ].join("\n"),
+      })
+      const result = runScript("joamag.remote", "remote.sh", ["hosts"], { env: { HOME } })
+      assert.equal(result.status, 0)
+      assert.equal(result.stdout, [
+        "host\tdesk\tconfig",
+        "host\tlower.home\tconfig",
+        "host\tnas.hive\tconfig",
+        "host\toak.home\tknown_hosts",
+        "",
+      ].join("\n"))
+    })
+
+    it("never expands a pattern against the files where it runs", (t) => {
+      // It runs from the repository's root, where README.md and LICENSE
+      // would pass for host names if "Host *" were expanded.
+      const HOME = home(t, { config: "Host *\n" })
+      assert.equal(runScript("joamag.remote", "remote.sh", ["hosts"], { env: { HOME } }).stdout, "")
+    })
+
+    it("suggests at most fifty, and nothing without SSH files", (t) => {
+      const many = Array.from({ length: 60 }, (_, i) => `host${String(i).padStart(2, "0")}.lan ssh-ed25519 AAAA`).join("\n") + "\n"
+      const HOME = home(t, { known_hosts: many })
+      const lines = runScript("joamag.remote", "remote.sh", ["hosts"], { env: { HOME } }).stdout.trim().split("\n")
+      assert.equal(lines.length, 50)
+      assert.equal(lines[49], "host\thost49.lan\tknown_hosts")
+      assert.equal(runScript("joamag.remote", "remote.sh", ["hosts"], { env: { HOME: tmpdir(t) } }).stdout, "")
+    })
   })
 
   describe("check", () => {

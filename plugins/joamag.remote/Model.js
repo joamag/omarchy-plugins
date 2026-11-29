@@ -30,6 +30,10 @@ var PENDING_TIMEOUT_MS = 15000
 
 var INVALID_ENTRY_TEXT = "Use host, user@host or user@host:port"
 
+// The panel the popup opens on while no machine is set up.
+var WELCOME_TITLE = "Connect to your first machine"
+var WELCOME_TEXT = "Open the desktop of a computer you reach over SSH, through a tunnel that closes with the viewer. The machine needs a VNC server, on port 5900 unless its entry says another."
+
 // One entry of the machines setting or the quick connect field,
 // "[user@]host[:port]", the port being the VNC server's on that machine.
 // Anything else is null.
@@ -151,6 +155,21 @@ function actionError(raw) {
   return ""
 }
 
+// remote.sh hosts emits "host<TAB>name<TAB>config|known_hosts" per host this
+// user already reaches over SSH; each name once, the first source kept.
+function parseHosts(raw) {
+  var out = []
+  var seen = {}
+  var lines = String(raw || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var parts = lines[i].split("\t")
+    if (parts[0] !== "host" || parts.length < 3 || !HOST_PATTERN.test(parts[1]) || seen[parts[1]]) continue
+    seen[parts[1]] = true
+    out.push({ name: parts[1], source: parts[2] === "config" ? "config" : "known_hosts" })
+  }
+  return out
+}
+
 function isOk(snapshot) {
   return !!snapshot && snapshot.state === "ok"
 }
@@ -253,7 +272,8 @@ function tunnelText(session) {
 // what the last check found.
 function statusText(state, check, session, now) {
   switch (state) {
-  case "open": return elapsedText(session.started, now)
+  // The row can see its state before its session while both update.
+  case "open": return session ? elapsedText(session.started, now) : "open"
   case "connecting": return "connecting"
   case "checking": return "checking"
   case "online": return check && check.ms !== null ? check.ms + " ms" : "online"
@@ -321,6 +341,25 @@ function focusCommand(session) {
   return "hyprctl dispatch focuswindow pid:" + session.viewerPid
 }
 
+// The welcome panel shows while nothing is set up and nothing is open.
+function shouldWelcome(machines, sessions) {
+  return machines.length === 0 && sessions.length === 0
+}
+
+// The SSH hosts the welcome panel offers, each marked added once a machine
+// of that name is in the setting.
+function suggestionRows(hosts, machines) {
+  return hosts.map(function(h) {
+    var added = false
+    for (var i = 0; i < machines.length; i++) if (machines[i].host === h.name) added = true
+    return { name: h.name, source: h.source, added: added }
+  })
+}
+
+function sourceText(source) {
+  return source === "config" ? "ssh config" : "known hosts"
+}
+
 // A copy of a map with one key set, or removed when the value is undefined,
 // so QML sees a new object and updates what depends on it.
 function withEntry(map, key, value) {
@@ -372,4 +411,8 @@ function closedText(session) {
 
 function savedText(machine) {
   return "Connected to " + machine.host + " and saved " + formatMachine(machine) + " to your machines"
+}
+
+function addedText(machine) {
+  return "Added " + formatMachine(machine) + " to your machines"
 }

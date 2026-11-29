@@ -16,6 +16,9 @@
 #                                   detached, so it outlives a shell restart
 #   remote.sh close LOCAL-PORT      closes that session's viewer and tunnel
 #   remote.sh dismiss LOCAL-PORT    forgets a session that failed
+#   remote.sh hosts                 hosts this user already reaches over SSH,
+#                                   suggested while no machine is set up:
+#     host     name  config | known_hosts
 #
 # A machine is online when its SSH port takes a TCP connection, which needs
 # no sign-in, so opening the popup never asks the 1Password agent for
@@ -25,8 +28,9 @@
 # Each session keeps a one-line file named after its local port in the state
 # directory: target, VNC port, start (epoch seconds), phase (tunnel | open |
 # failed), the supervisor's pid, the viewer's pid (0 before it runs) and,
-# once it failed, the last thing ssh said. A session whose supervisor is gone is dropped from the
-# list, except a failed one, which stays until the widget has shown why.
+# once it failed, the last thing ssh said. A session whose supervisor is gone
+# is dropped from the list, except a failed one, which stays until the widget
+# has shown why.
 #
 # The close and dismiss actions print "error<TAB>message" when they fail and
 # nothing on success.
@@ -44,6 +48,10 @@ FIRST_PORT=5901
 LAST_PORT=5999
 CHECK_TIMEOUT=2
 TUNNEL_TIMEOUT=60
+MAX_HOSTS=50
+
+# Code hosts people reach over SSH that never serve a desktop.
+CODE_HOSTS=" github.com ssh.github.com gitlab.com bitbucket.org ssh.bitbucket.org codeberg.org git.sr.ht ssh.dev.azure.com vs-ssh.visualstudio.com "
 
 fail() {
   printf 'error\t%s\n' "$*"
@@ -239,6 +247,38 @@ dismiss() {
   rm -f "$file" "$file.log"
 }
 
+# The Host names of ~/.ssh/config and the names in ~/.ssh/known_hosts, the
+# config's first when both have one, sorted and at most MAX_HOSTS. Patterns,
+# hashed or marked known_hosts lines, entries on another port ([host]:port,
+# which a plain ssh to the name would miss), addresses, localhost and code
+# hosts are left out.
+hosts() {
+  local ssh_dir="$HOME/.ssh" key rest fields name source
+  {
+    if [[ -r $ssh_dir/config ]]; then
+      while read -r key rest; do
+        [[ ${key,,} == host ]] || continue
+        read -r -a fields <<<"$rest"
+        for name in "${fields[@]}"; do printf '%s\tconfig\n' "$name"; done
+      done <"$ssh_dir/config"
+    fi
+    if [[ -r $ssh_dir/known_hosts ]]; then
+      while read -r key _; do
+        [[ $key == @* || $key == \|* ]] && continue
+        IFS=, read -r -a fields <<<"$key"
+        for name in "${fields[@]}"; do printf '%s\tknown_hosts\n' "$name"; done
+      done <"$ssh_dir/known_hosts"
+    fi
+  } | while IFS=$'\t' read -r name source; do
+    [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || continue
+    [[ $name =~ ^[0-9.]+$ || ${name,,} == localhost ]] && continue
+    [[ $CODE_HOSTS == *" ${name,,} "* ]] && continue
+    printf '%s\t%s\n' "$name" "$source"
+  done | sort -s -t $'\t' -k1,1 -u | head -n "$MAX_HOSTS" | while IFS=$'\t' read -r name source; do
+    printf 'host\t%s\t%s\n' "$name" "$source"
+  done
+}
+
 case "${1:-}" in
   check)
     shift
@@ -256,8 +296,11 @@ case "${1:-}" in
   dismiss)
     dismiss "${2:-}"
     ;;
+  hosts)
+    hosts
+    ;;
   *)
-    echo "Usage: remote.sh check TARGET... | list | session TARGET PORT | close LOCAL-PORT | dismiss LOCAL-PORT" >&2
+    echo "Usage: remote.sh check TARGET... | list | session TARGET PORT | close LOCAL-PORT | dismiss LOCAL-PORT | hosts" >&2
     exit 1
     ;;
 esac
