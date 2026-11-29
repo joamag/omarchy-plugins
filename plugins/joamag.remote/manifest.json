@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "id": "joamag.remote",
+  "name": "Remote desktops",
+  "version": "0.1.0",
+  "author": "João Magalhães",
+  "license": "Apache-2.0",
+  "description": "Remote desktops of your machines from the bar: which ones answer, a click to open TigerVNC through an SSH tunnel that closes with the viewer, and a quick connect field.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Remote desktops",
+    "description": "VNC sessions to your machines through SSH tunnels, with open sessions and a machines table.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "machines": ""
+    },
+    "schema": [
+      {
+        "key": "machines",
+        "type": "string",
+        "label": "Machines (comma separated [user@]host[:port]; the VNC port is 5900 when left out)",
+        "defaultValue": ""
+      }
+    ]
+  }
+}
