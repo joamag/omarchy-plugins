@@ -19,7 +19,7 @@ A collection of plugins for the [Omarchy](https://omarchy.org) shell (Omarchy 4.
 | [`joamag.rgb`](plugins/joamag.rgb/) | bar-widget | Case, graphics card and other OpenRGB lighting: on / off, brightness and colour per device, put back when the shell starts |
 | [`joamag.files`](plugins/joamag.files/) | bar-widget | File navigator with tabs, list / grid / columns views, previews of pictures, PDFs and videos, archives as folders, copy and move with progress, Trash, drives and bookmarks; pops out into a window |
 | [`joamag.remote`](plugins/joamag.remote/) | bar-widget | Open sessions in the bar, popup with every machine and whether it answers; a click opens TigerVNC through an SSH tunnel that closes with the viewer |
-| [`joamag.emoji`](plugins/joamag.emoji/) | bar-widget | Last emojis copied in the bar, popup to find one by name, alias or a word for the occasion and browse by category in your skin tone; a click copies it |
+| [`joamag.emoji`](plugins/joamag.emoji/) | bar-widget | Popup to find an emoji by name, alias or a word for the occasion and browse by category in your skin tone, the recently used first; a click copies it |
 
 ## Development
 

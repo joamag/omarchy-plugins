@@ -356,23 +356,6 @@ describe("recentIndexes", () => {
   })
 })
 
-describe("barRecents", () => {
-  it("shows the newest few in the skin tone chosen", () => {
-    assert.deepEqual(Model.barRecents(["🙏", "🚀", "🎉", "☕"], index, 3, 2), [
-      { index: at["🙏"], text: "🙏🏼", name: "folded hands" },
-      { index: at["🚀"], text: "🚀", name: "rocket" },
-      { index: at["🎉"], text: "🎉", name: "party popper" },
-    ])
-  })
-
-  it("keeps the count from none to five", () => {
-    const recent = ["🙏", "🚀", "🎉", "☕", "😀", "🥳", "🐛"]
-    assert.equal(Model.barRecents(recent, index, 9, 0).length, Model.BAR_RECENTS_MAX)
-    assert.deepEqual(Model.barRecents(recent, index, 0, 0), [])
-    assert.deepEqual(Model.barRecents(recent, index, -2, 0), [])
-  })
-})
-
 describe("browseSections", () => {
   it("puts the recently used first, then each group in the bar's order", () => {
     const sections = Model.browseSections(index, ["🎉", "☕"])

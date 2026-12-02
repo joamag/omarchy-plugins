@@ -1,12 +1,11 @@
 # joamag.emoji
 
-Emojis from the Omarchy bar: a smiley with the last emojis copied next to it, and a popup to find one by its name, an alias or a word for the occasion (`birthday`, `thanks`, `ship it`), even misspelt. The best match shows large on a card, every emoji sits in one grid with the categories along the bottom, and a click or Enter puts the emoji on the clipboard.
+Emojis from the Omarchy bar: a smiley that opens a popup to find one by its name, an alias or a word for the occasion (`birthday`, `thanks`, `ship it`), even misspelt. The best match shows large on a card, every emoji sits in one grid with the recently used first and the categories along the bottom, and a click or Enter puts the emoji on the clipboard.
 
 ## Interactions
 
 - Left click on the smiley: open the popup with the search field ready. Typing searches; Enter copies the emoji on the card and closes the popup; Esc clears the search, then closes. Arrow keys move over the grid, and the card follows; Tab switches to the neighbouring panel.
 - Middle click on the smiley: read the emoji data again.
-- An emoji next to the smiley: copy it again, without opening anything.
 - An emoji in the grid: the pointer shows it on the card, a click copies it.
 - The card: the top hit of a search, or the emoji the cursor or the pointer is on. Under its name it says why it matched (`NAME`, `ALIAS`, `TAG`, `RELATED` or `CLOSE TO` a word) and its alias, `:tada:` for 🎉. A click copies it.
 - Bottom bar: with nothing typed, the categories follow the grid as it scrolls, and a click jumps to one. While searching, each shows how many matches it holds, and a click narrows the matches to that category, again for all of them.
@@ -24,7 +23,7 @@ Each word typed is looked up in the emoji's name, its aliases, its tags and its 
 | First start, data downloading | smiley | Getting the emoji data |
 | curl or jq missing on the first start | dimmed smiley | What to install |
 | Download failed | dimmed smiley | What went wrong, and Try again |
-| Ready | smiley + recently used | Search, card, grid and bottom bar |
+| Ready | smiley | Search, card, grid with the recently used first, and bottom bar |
 | Just copied | a check for a moment | closed |
 
 ## Settings
@@ -33,7 +32,6 @@ Inline on the widget entry in `~/.config/omarchy/shell.json`:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `barRecents` | `3` | Recently used emojis next to the smiley, 0 to 5. |
 | `skinTone` | `0` | 0 for the default yellow, 1 light to 5 dark. The hand in the bottom bar changes it. |
 | `superCtrlE` | `false` | Super + Ctrl + E opens this widget instead of Omarchy's emoji picker. |
 | `recent` | `[]` | The recently used, newest first, at most 24, kept by the widget. |
@@ -43,7 +41,6 @@ For example:
 ```json
 {
   "id": "joamag.emoji",
-  "barRecents": 3,
   "skinTone": 3,
   "superCtrlE": true
 }

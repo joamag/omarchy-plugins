@@ -5,13 +5,12 @@ import qs.Commons
 import qs.Ui
 import "Model.js" as Model
 
-// A smiley in the bar with the last emojis copied next to it, each copied
-// again with a click. The popup finds emojis by name, alias, tag or a word
+// A smiley in the bar; the popup finds emojis by name, alias, tag or a word
 // for the occasion, shows the one Enter copies large on a card, and keeps
-// every emoji in one grid with the categories along the bottom, which follow
-// the scroll and, while searching, narrow the matches to one group. A click
-// or Enter copies the emoji and closes the popup. Left click opens, middle
-// click reads the emoji data again.
+// every emoji in one grid, the recently used first, with the categories
+// along the bottom, which follow the scroll and, while searching, narrow the
+// matches to one group. A click or Enter copies the emoji and closes the
+// popup. Left click opens, middle click reads the emoji data again.
 Panel {
   id: root
   moduleName: "joamag.emoji"
@@ -43,7 +42,6 @@ Panel {
   property string keysApplied: ""
 
   readonly property string scriptPath: String(Qt.resolvedUrl("emoji.sh")).replace(/^file:\/\//, "")
-  readonly property int barRecentCount: Math.max(0, Math.min(Model.BAR_RECENTS_MAX, Math.round(Number(setting("barRecents", 3)) || 0)))
   readonly property int tone: Math.max(0, Math.min(5, Math.round(Number(setting("skinTone", 0)) || 0)))
   readonly property bool takesKeys: setting("superCtrlE", false) === true
   readonly property var recent: Model.parseRecent(setting("recent", []), index)
@@ -58,8 +56,6 @@ Panel {
   readonly property var layout: Model.layoutRows(sections, columns)
   readonly property int shown: hovered >= 0 && hovered < layout.items.length ? hovered : (cursor < layout.items.length ? cursor : -1)
   readonly property var shownEmoji: shown >= 0 ? index.emojis[layout.items[shown]] : null
-  readonly property var barItems: ok && !vertical ? Model.barRecents(recent, index, barRecentCount, tone) : []
-  readonly property bool vertical: bar ? bar.vertical : false
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
 
@@ -215,7 +211,7 @@ Panel {
     syncKeys()
   }
 
-  implicitWidth: barRow.implicitWidth
+  implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
   Process {
@@ -253,47 +249,20 @@ Panel {
     onTriggered: root.flashing = false
   }
 
-  Row {
-    id: barRow
-    anchors.top: parent.top
-    anchors.bottom: parent.bottom
+  WidgetButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    text: root.flashing ? Model.COPIED_ICON : Model.ICON
+    dimmed: root.loaded && !root.ok
+    fontSize: Style.font.body
+    horizontalMargin: 6
+    fixedWidth: Style.bar.iconSlot
+    tooltipText: root.opened ? "" : Model.tooltip(root.takesKeys)
 
-    WidgetButton {
-      id: button
-      bar: root.bar
-      text: root.flashing ? Model.COPIED_ICON : Model.ICON
-      dimmed: root.loaded && !root.ok
-      fontSize: Style.font.body
-      horizontalMargin: 6
-      fixedWidth: Style.bar.iconSlot
-      tooltipText: root.opened ? "" : Model.tooltip(root.takesKeys)
-
-      onPressed: function(b) {
-        if (b === Qt.MiddleButton) root.refresh()
-        else root.toggle()
-      }
-    }
-
-    // The recently used, newest first: a click copies one again without
-    // opening anything.
-    Repeater {
-      model: root.barItems
-
-      WidgetButton {
-        required property var modelData
-        bar: root.bar
-        text: modelData.text
-        // Emoji glyphs draw smaller than the icon font's at one size.
-        fontSize: Style.font.title
-        horizontalMargin: 4
-        fixedWidth: Style.bar.iconSlot
-        centerFigures: false
-        tooltipText: "Copy " + modelData.name
-
-        onPressed: function(b) {
-          if (b === Qt.LeftButton) root.copyEmoji(modelData.index)
-        }
-      }
+    onPressed: function(b) {
+      if (b === Qt.MiddleButton) root.refresh()
+      else root.toggle()
     }
   }
 

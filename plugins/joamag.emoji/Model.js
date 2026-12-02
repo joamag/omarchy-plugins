@@ -29,7 +29,6 @@ var TONE_HANDS = ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"]
 var TONE_NAMES = ["Default", "Light", "Medium-light", "Medium", "Medium-dark", "Dark"]
 
 var RECENT_MAX = 24
-var BAR_RECENTS_MAX = 5
 
 // The search reads this much of what is typed, and this many words of it,
 // so no paste makes a keystroke slow.
@@ -323,15 +322,6 @@ function recentIndexes(recent, index) {
   if (!index) return out
   for (var i = 0; i < recent.length; i++) if (has(index.byEmoji, bare(recent[i]))) out.push(index.byEmoji[bare(recent[i])])
   return out
-}
-
-// The emojis the bar shows, newest first: { index, text, name }.
-function barRecents(recent, index, count, tone) {
-  var positions = recentIndexes(recent, index).slice(0, Math.max(0, Math.min(BAR_RECENTS_MAX, count)))
-  return positions.map(function(i) {
-    var e = index.emojis[i]
-    return { index: i, text: display(e, tone), name: e.n }
-  })
 }
 
 // The grid while nothing is typed: the recently used, then every group,
