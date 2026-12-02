@@ -1950,6 +1950,45 @@ describe("statusText", () => {
   })
 })
 
+describe("pathLine", () => {
+  it("splits the item under the cursor into its folder and its name", () => {
+    assert.deepEqual(Model.pathLine(LISTING[2], `${HOME}/Downloads`), { dir: `${HOME}/Downloads/`, name: "file10.txt" })
+    // A search below the folder lists items deeper down, shown where they are.
+    const deep = Model.makeEntry({ path: `${HOME}/Downloads/a/b/notes.md` })
+    assert.deepEqual(Model.pathLine(deep, `${HOME}/Downloads`), { dir: `${HOME}/Downloads/a/b/`, name: "notes.md" })
+    assert.deepEqual(Model.pathLine(Model.makeEntry({ path: "/etc" }), "/"), { dir: "/", name: "etc" })
+  })
+
+  it("shows the folder on screen when nothing is under the cursor", () => {
+    assert.deepEqual(Model.pathLine(null, `${HOME}/Downloads`), { dir: `${HOME}/`, name: "Downloads" })
+    assert.deepEqual(Model.pathLine(Model.makeEntry({ path: "" }), HOME), { dir: "/home/", name: "joamag" })
+    assert.deepEqual(Model.pathLine(null, "/"), { dir: "", name: "/" })
+    // Recent and the Trash are not folders with a path.
+    assert.deepEqual(Model.pathLine(null, Model.RECENT), { dir: "", name: "" })
+    assert.deepEqual(Model.pathLine(null, Model.TRASH), { dir: "", name: "" })
+    assert.deepEqual(Model.pathLine(null, ""), { dir: "", name: "" })
+    assert.deepEqual(Model.pathLine(undefined, undefined), { dir: "", name: "" })
+  })
+
+  it("shows a trashed item where it came from", () => {
+    const trashed = Model.parseEntries(`entry\tf\t3\t2026-11-24T10:00:00\t${HOME}/.local/share/Trash/files/a.txt.2\t${HOME}/Documents/a.txt\ta.txt.2\n`)[0]
+    assert.deepEqual(Model.pathLine(trashed, Model.TRASH), { dir: `${HOME}/Documents/`, name: "a.txt" })
+    // A recent file is where it is.
+    const recent = Model.parseEntries(`entry\tf\t3\t2026-11-24T10:00:00\t${HOME}/b.txt\n`)[0]
+    assert.deepEqual(Model.pathLine(recent, Model.RECENT), { dir: `${HOME}/`, name: "b.txt" })
+  })
+
+  it("leads with the archive inside one", () => {
+    const inner = Model.archiveEntries(members, ZIP, "docs")
+    const file = inner.find((e) => e.name === "a b.txt")
+    assert.deepEqual(Model.pathLine(file, Model.archiveLocation(ZIP, "docs")), { dir: `${ZIP} › docs/`, name: "a b.txt" })
+    const top = Model.archiveEntries(members, ZIP, "").find((e) => e.name === "readme.txt")
+    assert.deepEqual(Model.pathLine(top, Model.archiveLocation(ZIP, "")), { dir: `${ZIP} › `, name: "readme.txt" })
+    assert.deepEqual(Model.pathLine(null, Model.archiveLocation(ZIP, "")), { dir: `${HOME}/Downloads/`, name: "docs.zip" })
+    assert.deepEqual(Model.pathLine(null, Model.archiveLocation(ZIP, "docs/sub")), { dir: `${ZIP} › docs/`, name: "sub" })
+  })
+})
+
 describe("emptyText", () => {
   it("explains why nothing is listed", () => {
     assert.equal(Model.emptyText("/x", "iso", false, "~"), "Nothing named “iso” here")

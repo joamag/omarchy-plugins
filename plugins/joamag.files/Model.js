@@ -1679,6 +1679,19 @@ function statusText(list, selected, deep, where) {
   return text
 }
 
+// The line above the count: the item under the cursor by its full path, the
+// folder it is in apart from its name, or the folder on screen when nothing
+// is. A trashed item shows where it came from; inside an archive the
+// archive's own path leads. Recent and the Trash themselves have no path.
+function pathLine(entry, location) {
+  var path = entry && entry.path ? (entry.trashName ? entry.origin : entry.path) : String(location || "")
+  if (path === "" || path === RECENT || path === TRASH) return { dir: "", name: "" }
+  var full = prettyPath(path, "")
+  var inside = splitArchive(path)
+  var name = baseName(inside ? (inside.inner !== "" ? inside.inner : inside.archive) : path)
+  return { dir: full.slice(0, full.length - name.length), name: name }
+}
+
 function emptyText(path, query, deep, where) {
   if (query) return "Nothing named “" + query + "” " + (deep ? "below " + where : "here")
   if (path === TRASH) return "Trash is empty"

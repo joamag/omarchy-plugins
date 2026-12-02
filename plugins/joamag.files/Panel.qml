@@ -3260,6 +3260,39 @@ Panel {
             width: parent.width
           }
 
+          // The item under the cursor by its full path, its folder faint and
+          // its name bold; the folder gives way first when it is long.
+          Item {
+            readonly property var line: Model.pathLine(root.cursorEntry, root.location)
+            width: parent.width
+            height: pathName.implicitHeight
+
+            Text {
+              id: pathDir
+              width: Math.min(implicitWidth, parent.width - pathName.width)
+              textFormat: Text.PlainText
+              text: parent.line.dir
+              color: viewRoot.foreground
+              opacity: 0.6
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideMiddle
+            }
+
+            Text {
+              id: pathName
+              x: pathDir.width
+              width: Math.min(implicitWidth, parent.width)
+              textFormat: Text.PlainText
+              text: parent.line.name
+              color: viewRoot.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              elide: Text.ElideMiddle
+            }
+          }
+
           // Count and selection on the left; clipboard, hidden files and
           // free space on the right.
           Item {
