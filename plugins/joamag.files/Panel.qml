@@ -3331,7 +3331,8 @@ Panel {
 
             Text {
               id: pathName
-              x: pathDir.width
+              // Where the folder's text ends: cut short, it leaves room.
+              x: pathDir.contentWidth
               width: Math.min(implicitWidth, parent.width)
               textFormat: Text.PlainText
               text: parent.line.name
