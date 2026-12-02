@@ -2584,6 +2584,16 @@ Panel {
     onTriggered: root.refreshPlaces()
   }
 
+  // Staging, a commit or a checkout made elsewhere changes no file on
+  // screen, so git is read again every few seconds while a repository is;
+  // a read still running is left to finish.
+  Timer {
+    interval: 5000
+    running: root.shown && root.gitShown !== null
+    repeat: true
+    onTriggered: if (!gitProc.running) root.readGit()
+  }
+
   Process {
     id: placesProc
     command: [root.scriptPath, "places"]
@@ -2599,7 +2609,17 @@ Panel {
     id: gitProc
     property string target: ""
     property bool again: false
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: if (gitProc.target === root.location) root.git = Model.parseGit(text) }
+    // The last answer: the same one again, as most of the regular reads
+    // bring, is neither parsed nor shown again.
+    property string answer: ""
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        if (gitProc.target !== root.location || text === gitProc.answer) return
+        gitProc.answer = text
+        root.git = Model.parseGit(text)
+      }
+    }
     onExited: {
       if (!again) return
       again = false
