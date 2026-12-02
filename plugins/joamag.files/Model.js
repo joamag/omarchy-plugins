@@ -1034,7 +1034,7 @@ function padNumber(n) {
 // sorts after every padded run, by its length first.
 function naturalKey(text) {
   return String(text || "").toLowerCase().replace(/\d+/g, function(digits) {
-    var d = digits.replace(/^0+(?=\d)/, "")
+    var d = digits.length > 1 && digits.charAt(0) === "0" ? digits.replace(/^0+(?=\d)/, "") : digits
     if (d.length <= ZEROS.length) return ZEROS.slice(d.length) + d
     return ":" + ("000" + d.length).slice(-3) + d
   })

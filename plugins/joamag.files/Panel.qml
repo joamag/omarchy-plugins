@@ -668,6 +668,8 @@ Panel {
     }
     // Half read, the folder would show as empty or cut short.
     if (folderModel.status === FolderListModel.Loading) return
+    // This read takes in every change so far, so a wait for one is over.
+    snapshotTimer.stop()
     folderDirty = false
     var cache = entryCache
     var next = {}

@@ -1203,6 +1203,14 @@ describe("naturalKey", () => {
     assert.ok(Model.naturalKey("file10000000000000000") < Model.naturalKey("file10000000000000001"))
     assert.equal(Model.naturalKey("file00000000000000000007"), Model.naturalKey("file7"))
   })
+
+  it("drops leading zeros, but keeps a lone zero and the zeros within", () => {
+    assert.equal(Model.naturalKey("x0"), "x0000000000000000")
+    assert.equal(Model.naturalKey("x000"), Model.naturalKey("x0"))
+    assert.equal(Model.naturalKey("v100"), "v0000000000000100")
+    assert.equal(Model.naturalKey("v0100"), Model.naturalKey("v100"))
+    assert.equal(Model.naturalKey("a0b00c000"), Model.naturalKey("a0b0c0"))
+  })
 })
 
 describe("normalizeSortKey", () => {
