@@ -6958,8 +6958,8 @@ Panel {
     // Without the item on screen (a folder still being read) the card only
     // fades.
     function startFrom(rect) {
-      lookFromItem = rect !== null && rect.width > 0 && lookBox.width > 0
-      lookFrom = lookFromItem ? rect : Qt.rect(lookBox.x, lookBox.y, lookBox.width, lookBox.height)
+      lookFromItem = rect !== null && rect.width > 0 && lookSpot.width > 0
+      lookFrom = lookFromItem ? rect : Qt.rect(lookSpot.x, lookSpot.y, lookSpot.width, lookSpot.height)
     }
 
     function step(direction) {
@@ -7131,24 +7131,48 @@ Panel {
       MouseArea { anchors.fill: parent; enabled: root.lookOpen; onClicked: root.closeLook() }
     }
 
-    BorderSurface {
-      id: lookBox
+    // Where the card ends up.
+    Item {
+      id: lookSpot
       anchors.fill: parent
       anchors.margins: Style.space(14)
+    }
+
+    // The card grows out of the row as a window onto it rather than scaled:
+    // its contents stay at their size where they end up and show as the
+    // edges pass them, so nothing is squeezed on the way, and the edge stays
+    // one line wide all round. It comes in over the first third, so the row
+    // does not blank out under it, and leaves the same way.
+    Rectangle {
+      id: lookWindow
+      x: lookSpot.x + (lookLayer.lookFrom.x - lookSpot.x) * (1 - lookLayer.lookShown)
+      y: lookSpot.y + (lookLayer.lookFrom.y - lookSpot.y) * (1 - lookLayer.lookShown)
+      width: lookSpot.width + (lookLayer.lookFrom.width - lookSpot.width) * (1 - lookLayer.lookShown)
+      height: lookSpot.height + (lookLayer.lookFrom.height - lookSpot.height) * (1 - lookLayer.lookShown)
       color: lookLayer.background
-      borderSpec: Border.flat(Color.accent, Style.normalBorderWidth)
-      padding: Style.space(10)
-      opacity: lookLayer.lookFromItem ? 1 : lookLayer.lookShown
-      transform: [
-        Scale {
-          xScale: lookBox.width > 0 ? lookLayer.lookFrom.width / lookBox.width + (1 - lookLayer.lookFrom.width / lookBox.width) * lookLayer.lookShown : 1
-          yScale: lookBox.height > 0 ? lookLayer.lookFrom.height / lookBox.height + (1 - lookLayer.lookFrom.height / lookBox.height) * lookLayer.lookShown : 1
-        },
-        Translate {
-          x: (lookLayer.lookFrom.x - lookBox.x) * (1 - lookLayer.lookShown)
-          y: (lookLayer.lookFrom.y - lookBox.y) * (1 - lookLayer.lookShown)
-        }
-      ]
+      clip: true
+      opacity: lookLayer.lookFromItem ? Math.min(1, lookLayer.lookShown / 0.35) : lookLayer.lookShown
+
+      Rectangle {
+        anchors.fill: parent
+        z: 1
+        color: "transparent"
+        border.color: Color.accent
+        border.width: Style.normalBorderWidth
+      }
+    }
+
+    BorderSurface {
+      id: lookBox
+      parent: lookWindow
+      x: lookSpot.x - lookWindow.x
+      y: lookSpot.y - lookWindow.y
+      width: lookSpot.width
+      height: lookSpot.height
+      color: lookLayer.background
+      // The edge is the window's; the padding keeps the contents where it
+      // would have put them.
+      padding: Style.space(10) + Style.normalBorderWidth
 
       MouseArea { anchors.fill: parent; enabled: root.lookOpen }
 
