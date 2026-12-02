@@ -1677,8 +1677,9 @@ function gitKind(xy) {
   return "modified"
 }
 
-// files.sh git: the repository's top folder, its branch, commit and how far
-// it is from its upstream, and its changes. marks holds each changed path's
+// files.sh git: the repository's branch, commit, how far it is from its
+// upstream and top folder (last, as a tab in it would split it), and its
+// changes. marks holds each changed path's
 // gitKind and "changed" for the folders above one, below the top; newDirs
 // the untracked folders git lists whole, each ending in "/". root is ""
 // outside a repository.
@@ -1688,12 +1689,12 @@ function parseGit(raw) {
   var lines = String(raw || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
     var parts = lines[i].split("\t")
-    if (parts[0] === "repo" && parts.length >= 6 && parts[1] !== "") {
-      out.root = parts[1]
-      out.branch = parts[2]
-      out.commit = parts[3]
-      out.ahead = num(parts[4]) || 0
-      out.behind = num(parts[5]) || 0
+    if (parts[0] === "repo" && parts.length >= 6 && parts.slice(5).join("\t") !== "") {
+      out.root = parts.slice(5).join("\t")
+      out.branch = parts[1]
+      out.commit = parts[2]
+      out.ahead = num(parts[3]) || 0
+      out.behind = num(parts[4]) || 0
     } else if (parts[0] === "changes") {
       out.count = num(parts[1]) || 0
     } else if (parts[0] === "change" && parts.length >= 3 && parts[2] !== "") {

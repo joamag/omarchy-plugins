@@ -1972,7 +1972,7 @@ const GIT = [
   `change\t.M\t${REPO}`,
   "change\t.M\t",
   "change\t.M",
-  `repo\t${REPO}\tmain\tabc1234\t2\t1`,
+  `repo\tmain\tabc1234\t2\t1\t${REPO}`,
   "changes\t12",
   "noise",
   "",
@@ -2031,9 +2031,16 @@ describe("parseGit", () => {
   })
 
   it("keeps a folder's own mark when a change below it comes later", () => {
-    const git = Model.parseGit([`change\t??\t${REPO}/a/`, `change\t.M\t${REPO}/a/b/c.txt`, `repo\t${REPO}\tmain\t\t0\t0`].join("\n"))
+    const git = Model.parseGit([`change\t??\t${REPO}/a/`, `change\t.M\t${REPO}/a/b/c.txt`, `repo\tmain\t\t0\t0\t${REPO}`].join("\n"))
     assert.equal(git.marks[`${REPO}/a`], "untracked")
     assert.equal(git.marks[`${REPO}/a/b`], "changed")
+  })
+
+  it("keeps a top folder holding a tab", () => {
+    const top = `${HOME}/a\tb`
+    const git = Model.parseGit([`change\t.M\t${top}/c.txt`, `repo\tmain\tabc1234\t0\t0\t${top}`, "changes\t1"].join("\n"))
+    assert.deepEqual([git.root, git.branch, git.commit, git.count], [top, "main", "abc1234", 1])
+    assert.equal(git.marks[`${top}/c.txt`], "modified")
   })
 
   it("is empty outside a repository", () => {
@@ -2041,10 +2048,10 @@ describe("parseGit", () => {
     assert.deepEqual(none, { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, marks: {}, newDirs: [] })
     // Changes without the repository line are not trusted.
     assert.deepEqual(Model.parseGit(`change\t.M\t${REPO}/a\n`).marks, {})
-    assert.equal(Model.parseGit("repo\t\tmain\tabc\t0\t0\n").root, "")
-    assert.equal(Model.parseGit(`repo\t${REPO}\tmain\n`).root, "")
+    assert.equal(Model.parseGit("repo\tmain\tabc\t0\t0\t\n").root, "")
+    assert.equal(Model.parseGit(`repo\tmain\t${REPO}\n`).root, "")
     // A detached head and unknown figures.
-    const detached = Model.parseGit(`repo\t${REPO}\t\tdef5678\tx\t\nchanges\tmany\n`)
+    const detached = Model.parseGit(`repo\t\tdef5678\tx\t\t${REPO}\nchanges\tmany\n`)
     assert.deepEqual([detached.branch, detached.commit, detached.ahead, detached.behind, detached.count], ["", "def5678", 0, 0, 0])
     assert.equal(Model.parseGit(null).root, "")
   })
@@ -2073,7 +2080,7 @@ describe("gitMark", () => {
   })
 
   it("never reads a mark a path inherits from every object", () => {
-    const git = Model.parseGit(`repo\t${REPO}\tmain\t\t0\t0\n`)
+    const git = Model.parseGit(`repo\tmain\t\t0\t0\t${REPO}\n`)
     assert.equal(Model.gitMark(git, "constructor"), "")
     assert.equal(Model.gitMark(git, "__proto__"), "")
   })
@@ -2775,7 +2782,7 @@ esac`)
     write(path.join(dir, "tab\there\\.txt"), "")
     const head = git(s, dir, "rev-parse", "--short=7", "HEAD").trim()
     const out = s.run(["git", path.join(dir, "src", "app")]).stdout
-    assert.ok(out.includes(`repo\t${dir}\tmain\t${head}\t1\t1\n`), out)
+    assert.ok(out.includes(`repo\tmain\t${head}\t1\t1\t${dir}\n`), out)
     assert.ok(out.endsWith("changes\t7\n"), out)
     const parsed = Model.parseGit(out)
     assert.equal(parsed.root, dir)
@@ -2799,11 +2806,21 @@ esac`)
     const dir = repo(s)
     git(s, dir, "checkout", "-q", "--detach")
     const head = git(s, dir, "rev-parse", "--short=7", "HEAD").trim()
-    assert.equal(s.run(["git", dir]).stdout, `repo\t${dir}\t\t${head}\t0\t0\nchanges\t0\n`)
+    assert.equal(s.run(["git", dir]).stdout, `repo\t\t${head}\t0\t0\t${dir}\nchanges\t0\n`)
     const fresh = path.join(s.home, "fresh")
     git(s, s.home, "init", "-q", fresh)
     write(path.join(fresh, "a.txt"), "")
-    assert.equal(s.run(["git", fresh]).stdout, `change\t??\t${fresh}/a.txt\nrepo\t${fresh}\tmain\t\t0\t0\nchanges\t1\n`)
+    assert.equal(s.run(["git", fresh]).stdout, `change\t??\t${fresh}/a.txt\nrepo\tmain\t\t0\t0\t${fresh}\nchanges\t1\n`)
+  })
+
+  it("reports a repository whose folder holds a tab", (t) => {
+    const s = setup(t)
+    const dir = path.join(s.home, "tab\there")
+    git(s, s.home, "init", "-q", dir)
+    write(path.join(dir, "a.txt"), "")
+    const parsed = Model.parseGit(s.run(["git", dir]).stdout)
+    assert.deepEqual([parsed.root, parsed.branch, parsed.count], [dir, "main", 1])
+    assert.equal(parsed.marks[`${dir}/a.txt`], "untracked")
   })
 
   it("leaves out a name holding a line break, but counts it", (t) => {
@@ -2867,7 +2884,7 @@ esac`)
     const out = s.run(["git", dir]).stdout
     assert.ok(!fs.existsSync(ran), fs.existsSync(ran) ? fs.readFileSync(ran, "utf8") : "")
     // Required, the switched-off filter still lets the status through.
-    assert.ok(out.includes(`repo\t${dir}\tmain\t`), out)
+    assert.ok(out.includes(`repo\tmain\t`), out)
   })
 
   it("keeps the user's own filters", (t) => {

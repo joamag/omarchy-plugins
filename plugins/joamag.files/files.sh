@@ -10,8 +10,9 @@
 #     trash     count
 #   files.sh free DIR               free  avail size   for the filesystem holding DIR
 #   files.sh git DIR                the repository holding DIR, nothing outside one:
-#     repo      top branch commit ahead behind   branch empty when detached, commit
-#                                   empty before the first one
+#     repo      branch commit ahead behind top   branch empty when detached, commit
+#                                   empty before the first one, top last as it may
+#                                   hold a tab
 #     change    XY path             git status --porcelain=v2 codes, path absolute, an
 #                                   untracked folder ends in /
 #     changes   count               all of them, though no more than GIT_LIMIT are listed
@@ -380,7 +381,7 @@ git_status() {
     [[ -n $seen ]] || return 0
     [[ $head == "(detached)" ]] && head=""
     [[ $commit == "(initial)" ]] && commit=""
-    printf 'repo\t%s\t%s\t%s\t%d\t%d\n' "$top" "$head" "${commit:0:7}" "${ahead#+}" "${behind#-}"
+    printf 'repo\t%s\t%s\t%d\t%d\t%s\n' "$head" "${commit:0:7}" "${ahead#+}" "${behind#-}" "$top"
     printf 'changes\t%d\n' "$count"
   }
 }
