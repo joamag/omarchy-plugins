@@ -5748,21 +5748,72 @@ Panel {
 
           Image {
             id: pageImage
-            anchors.fill: parent
-            visible: status === Image.Ready
+            // The file on screen, kept while another of its pages is read
+            // (or it is read again at a new size): it stays shown, and so do
+            // the page bar and everything below.
+            property string shownSource: ""
+            property double askedAt: 0
+            property bool quick: false
             // A picture fades in as it is read; one read before shows at once.
-            opacity: status === Image.Ready ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
+            // A page turned to fades in on its own, so that neither fade can
+            // catch the start of the other.
+            property real readIn: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source)) ? 1 : 0
+            Behavior on readIn { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
+            property real turnedIn: 1
+            anchors.fill: parent
+            visible: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source))
+            opacity: readIn * turnedIn
             source: previewRoot.ready && (previewRoot.kind === "image" || previewRoot.kind === "pdf") ? Model.fileUrl(previewRoot.sourcePath) : ""
             currentFrame: previewRoot.kind === "pdf" ? Math.min(root.previewPage, Math.max(0, frameCount - 1)) : 0
             sourceSize.width: Math.round(mediaBox.width)
             sourceSize.height: Math.round(mediaBox.height)
             fillMode: Image.PreserveAspectFit
             asynchronous: true
+            retainWhileLoading: true
             // A PDF with as many pages as the one before changes no count,
-            // so the count is taken again each time one is read.
-            onStatusChanged: if (status === Image.Ready && previewRoot.kind === "pdf") root.previewPages = frameCount
+            // so the count is taken again each time one is read. The new
+            // page fades in as the copy of the old one fades out, but pages
+            // asked for faster than that, or another file, swap in at once,
+            // ending a fade under way. The status is read here, as bindings
+            // on it may not have caught up yet.
+            onStatusChanged: {
+              var same = shownSource !== "" && String(source) === shownSource
+              if (status === Image.Loading && same) {
+                quick = pageFade.running || Date.now() - askedAt < pageFade.duration
+                askedAt = Date.now()
+              }
+              if (status === Image.Ready && same && pageBefore.visible && !quick) pageFade.restart()
+              else pageFade.complete()
+              if (status === Image.Ready) shownSource = String(source)
+              else if (status !== Image.Loading || !same) shownSource = ""
+              if (status === Image.Ready && previewRoot.kind === "pdf") root.previewPages = frameCount
+            }
             onFrameCountChanged: if (previewRoot.kind === "pdf") root.previewPages = frameCount
+          }
+
+          // A PDF page is drawn through a copy of it, which holds the page
+          // on screen while the next one is read and fades out as that one
+          // fades in: turning a page draws the page alone. The copy has none
+          // of the page's own opacity, so it takes it on.
+          ShaderEffectSource {
+            id: pageBefore
+            anchors.fill: parent
+            sourceItem: pageImage
+            visible: previewRoot.kind === "pdf" && pageImage.visible && pageImage.frameCount > 1
+            live: !pageFade.running
+            hideSource: visible && !pageFade.running
+            opacity: pageFade.running ? 1 - pageImage.opacity : pageImage.opacity
+          }
+
+          NumberAnimation {
+            id: pageFade
+            target: pageImage
+            property: "turnedIn"
+            from: 0
+            to: 1
+            duration: Style.duration(160)
+            easing.type: Easing.Bezier
+            easing.bezierCurve: Style.easeOut
           }
 
           Image {
@@ -7302,19 +7353,63 @@ Panel {
 
           Image {
             id: lookPage
+            // As in the preview pane: the file on screen, kept while another
+            // of its pages is read.
+            property string shownSource: ""
+            property double askedAt: 0
+            property bool quick: false
+            property real readIn: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source)) ? 1 : 0
+            Behavior on readIn { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
+            property real turnedIn: 1
             anchors.fill: parent
-            visible: status === Image.Ready
-            opacity: status === Image.Ready ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
+            visible: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source))
+            opacity: readIn * turnedIn
             source: lookLayer.kind === "pdf" && lookLayer.ready ? Model.fileUrl(lookLayer.sourcePath) : ""
             currentFrame: Math.min(root.previewPage, Math.max(0, frameCount - 1))
             sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
             sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
             fillMode: Image.PreserveAspectFit
             asynchronous: true
-            // As in the preview pane: read again, the count is taken again.
-            onStatusChanged: if (status === Image.Ready && lookLayer.kind === "pdf") root.previewPages = frameCount
+            retainWhileLoading: true
+            // As in the preview pane: read again, the count is taken again,
+            // and a new page fades in as the copy of the old one fades out,
+            // unless pages come faster than that or the file changes.
+            onStatusChanged: {
+              var same = shownSource !== "" && String(source) === shownSource
+              if (status === Image.Loading && same) {
+                quick = lookFade.running || Date.now() - askedAt < lookFade.duration
+                askedAt = Date.now()
+              }
+              if (status === Image.Ready && same && lookBefore.visible && !quick) lookFade.restart()
+              else lookFade.complete()
+              if (status === Image.Ready) shownSource = String(source)
+              else if (status !== Image.Loading || !same) shownSource = ""
+              if (status === Image.Ready && lookLayer.kind === "pdf") root.previewPages = frameCount
+            }
             onFrameCountChanged: if (lookLayer.kind === "pdf") root.previewPages = frameCount
+          }
+
+          // As in the preview pane: the page drawn through a copy of it,
+          // held as the next is read and faded out as that one fades in.
+          ShaderEffectSource {
+            id: lookBefore
+            anchors.fill: parent
+            sourceItem: lookPage
+            visible: lookPage.visible && lookPage.frameCount > 1
+            live: !lookFade.running
+            hideSource: visible && !lookFade.running
+            opacity: lookFade.running ? 1 - lookPage.opacity : lookPage.opacity
+          }
+
+          NumberAnimation {
+            id: lookFade
+            target: lookPage
+            property: "turnedIn"
+            from: 0
+            to: 1
+            duration: Style.duration(160)
+            easing.type: Easing.Bezier
+            easing.bezierCurve: Style.easeOut
           }
 
           SizedImage {
