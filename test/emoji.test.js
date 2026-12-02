@@ -767,10 +767,14 @@ esac`)
       return { dir, env, bindings, reloads }
     }
 
+    // A Lua to read the bindings with, as Hyprland does; the tests that need
+    // one are skipped without it.
+    const lua = ["lua", "lua5.4", "luajit"].find((command) => spawnSync("sh", ["-c", `command -v ${command}`]).status === 0)
+
     // What Hyprland would bind: the file run under a stand-in for o.rebind.
     function rebinds(file) {
-      const lua = `o = {}; function o.rebind(k, d, c) print(k .. "|" .. d .. "|" .. c) end; dofile(${JSON.stringify(file)})`
-      return spawnSync("lua", ["-e", lua], { encoding: "utf8" }).stdout.trim().split("\n")
+      const code = `o = {}; function o.rebind(k, d, c) print(k .. "|" .. d .. "|" .. c) end; dofile(${JSON.stringify(file)})`
+      return spawnSync(lua, ["-e", code], { encoding: "utf8" }).stdout.trim().split("\n")
     }
 
     it("adds the block after the user's own lines and has Hyprland read it", (t) => {
@@ -782,8 +786,19 @@ esac`)
       assert.equal(result.stdout, "")
       const command = `${pluginDir("joamag.emoji")}/emoji.sh toggle`
       assert.equal(fs.readFileSync(s.bindings, "utf8"), mine + "\n" + [BEGIN, `o.rebind("SUPER + CTRL + E", "Emojis", "${command}")`, "-- joamag.emoji: end", ""].join("\n"))
-      assert.deepEqual(rebinds(s.bindings), ["SUPER + W|Close|close-window", `SUPER + CTRL + E|Emojis|${command}`])
       assert.equal(s.reloads(), 1)
+    })
+
+    it("reads as Lua that rebinds the keys to this script's toggle", (t) => {
+      if (!lua) {
+        t.skip("needs lua")
+        return
+      }
+      const s = setup(t)
+      fs.mkdirSync(path.dirname(s.bindings), { recursive: true })
+      fs.writeFileSync(s.bindings, 'o.rebind("SUPER + W", "Close", "close-window")\n')
+      runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
+      assert.deepEqual(rebinds(s.bindings), ["SUPER + W|Close|close-window", `SUPER + CTRL + E|Emojis|${pluginDir("joamag.emoji")}/emoji.sh toggle`])
     })
 
     it("changes nothing when the block is already there", (t) => {
@@ -822,6 +837,10 @@ esac`)
     })
 
     it("quotes a plugin folder with spaces and quotes for both bash and Lua", (t) => {
+      if (!lua) {
+        t.skip("needs lua")
+        return
+      }
       const s = setup(t)
       const odd = path.join(tmpdir(t), 'my "emoji" $widget')
       fs.mkdirSync(odd)
