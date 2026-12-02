@@ -4153,6 +4153,10 @@ Panel {
         transform: Translate { y: root.settle > 0 ? (root.settleShifts[listRow.entry.path] || 0) * root.settle * listPane.rowHeight : 0 }
       }
 
+      // Room below the last row however long the folder, as Finder keeps,
+      // so there is always empty space for the folder's own menu.
+      footer: Item { width: list.width; height: listPane.rowHeight * 2 }
+
       // Empty space below the rows: click clears the selection, a drag
       // draws a selection band, right click opens the folder menu.
       MouseArea {
@@ -4790,6 +4794,9 @@ Panel {
         }
       }
 
+      // Room below the last tiles, as below the list's rows.
+      footer: Item { width: grid.width; height: grid.cellHeight / 2 }
+
       // Off the tiles: click clears the selection, a drag draws a selection
       // band, right click opens the folder menu.
       MouseArea {
@@ -5017,16 +5024,29 @@ Panel {
               picks: function(from, to) { return Model.bandRows(from.y - currentColumn.originY, to.y - currentColumn.originY, columnsPane.rowHeight, currentColumn.count) }
             }
 
+            // Room below the last row, as in the list.
+            footer: Item { width: currentColumn.width; height: columnsPane.rowHeight * 2 }
+
             // Empty space below the rows: click clears the selection, a
-            // drag draws a selection band.
+            // drag draws a selection band, right click opens the folder
+            // menu.
             MouseArea {
               z: -1
               width: currentColumn.width
               height: Math.max(currentColumn.height, currentColumn.contentHeight)
-              onPressed: function(mouse) { columnBand.begin(mapToItem(columnBand.parent, mouse.x, mouse.y), mouse.modifiers) }
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
+              onPressed: function(mouse) { if (mouse.button === Qt.LeftButton) columnBand.begin(mapToItem(columnBand.parent, mouse.x, mouse.y), mouse.modifiers) }
               onPositionChanged: function(mouse) { columnBand.follow(mapToItem(columnBand.parent, mouse.x, mouse.y)) }
               onReleased: columnBand.finish()
-              onClicked: if (!columnBand.drew) root.selected = []
+              onClicked: function(mouse) {
+                if (columnBand.drew) return
+                if (mouse.button === Qt.RightButton) {
+                  var p = mapToItem(null, mouse.x, mouse.y)
+                  root.openMenu(root.folderMenu(), p.x, p.y, null)
+                } else {
+                  root.selected = []
+                }
+              }
             }
 
             delegate: Item {
