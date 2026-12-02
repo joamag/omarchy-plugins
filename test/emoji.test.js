@@ -32,6 +32,16 @@ function found(query, recent = []) {
   return Model.search(index, query, recent).list.map((x) => emojis[x.i].e)
 }
 
+describe("localPath", () => {
+  it("turns a file URL into its path, decoding what the URL keeps encoded", () => {
+    assert.equal(Model.localPath("file:///home/me/.config/omarchy/plugins/joamag.emoji/emoji.sh"), "/home/me/.config/omarchy/plugins/joamag.emoji/emoji.sh")
+    assert.equal(Model.localPath("file:///tmp/emoji%25demo/emoji.sh"), "/tmp/emoji%demo/emoji.sh")
+    assert.equal(Model.localPath("file:///tmp/a%23b%3Fc/emoji.sh"), "/tmp/a#b?c/emoji.sh")
+    assert.equal(Model.localPath("file:///tmp/my plugins/emoji.sh"), "/tmp/my plugins/emoji.sh")
+    assert.equal(Model.localPath(""), "")
+  })
+})
+
 describe("has", () => {
   it("sees own entries only, never what every object inherits", () => {
     assert.equal(Model.has({ party: [] }, "party"), true)
@@ -248,6 +258,18 @@ describe("matchToken", () => {
     assert.equal(typo[at["🎉"]].word, "birthday")
     assert.equal(typo[at["🎉"]].sc, 60 * 0.5)
     assert.deepEqual(Object.keys(Model.matchToken(index, "bgu")), [])
+  })
+
+  it("names the first word in sorted order when close spellings tie", () => {
+    // Both one edit from "parti", in the same field: the shorter is looked
+    // at first, the sorted first is the one named.
+    const tied = Model.buildIndex(Model.parseIndex("emoji\t🎈\tballoon\t6\t1\t\tpart,pardi\t\t\n").emojis)
+    const [hit] = Object.values(Model.matchToken(tied, "parti"))
+    assert.equal(hit.kind, "close")
+    assert.equal(hit.word, "pardi")
+    // A better match still wins over the sorted first.
+    const better = Model.buildIndex(Model.parseIndex("emoji\t🎈\tballoon\t6\t1\t\tparty,pardi\t\t\n").emojis)
+    assert.equal(Object.values(Model.matchToken(better, "partys"))[0].word, "party")
   })
 
   it("scores every close spelling as comparing each word would", () => {
@@ -835,7 +857,8 @@ esac`)
     // way %q quotes it, so a checkout path with spaces reads right too; and
     // that again inside a Lua string.
     const script = path.join(pluginDir("joamag.emoji"), "emoji.sh")
-    const shellQuoted = spawnSync("bash", ["-c", 'printf %q "$1"', "_", script], { encoding: "utf8" }).stdout
+    // In the locale the script runs in, which spells other characters its own way.
+    const shellQuoted = spawnSync("bash", ["-c", 'printf %q "$1"', "_", script], { encoding: "utf8", env: { PATH: process.env.PATH, LANG: "C" } }).stdout
     const luaQuoted = shellQuoted.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
 
     it("adds the block after the user's own lines and has Hyprland read it", (t) => {
@@ -877,10 +900,44 @@ esac`)
       assert.deepEqual(fs.readdirSync(path.dirname(real)), ["bindings.lua"])
     })
 
-    it("gives a new bindings file the mode the umask leaves", (t) => {
+    it("gives a new bindings file the mode the umask leaves, a read-only one too", (t) => {
       const s = setup(t)
       runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
       assert.equal(fs.statSync(s.bindings).mode & 0o777, 0o666 & ~process.umask())
+      // With a umask that leaves no write bit, the text still goes in; the
+      // folder is there already, as a umask like that would make it read-only.
+      const r = setup(t)
+      fs.mkdirSync(path.dirname(r.bindings), { recursive: true })
+      const result = spawnSync("bash", ["-c", 'umask 0222; exec "$0" keys on', script], { encoding: "utf8", env: { HOME: process.env.HOME, PATH: `${r.dir}:/usr/bin:/bin`, LANG: "C", ...r.env } })
+      assert.equal(result.stdout, "")
+      assert.equal(fs.statSync(r.bindings).mode & 0o777, 0o444)
+      assert.match(fs.readFileSync(r.bindings, "utf8"), /^-- joamag\.emoji: Super/)
+    })
+
+    it("never replaces bindings it cannot read", (t) => {
+      const s = setup(t)
+      fs.mkdirSync(path.dirname(s.bindings), { recursive: true })
+      fs.writeFileSync(s.bindings, "-- my bindings\n")
+      fs.chmodSync(s.bindings, 0o000)
+      try {
+        for (const state of ["on", "off"]) {
+          assert.equal(runScript("joamag.emoji", "emoji.sh", ["keys", state], { bin: s.dir, env: s.env }).stdout, `error\tcannot read ${s.bindings}\n`)
+        }
+      } finally {
+        fs.chmodSync(s.bindings, 0o644)
+      }
+      assert.equal(fs.readFileSync(s.bindings, "utf8"), "-- my bindings\n")
+      assert.deepEqual(fs.readdirSync(path.dirname(s.bindings)), ["bindings.lua"])
+      assert.equal(s.reloads(), 0)
+    })
+
+    it("reports a folder where the bindings file should be, and puts nothing in it", (t) => {
+      const s = setup(t)
+      fs.mkdirSync(s.bindings, { recursive: true })
+      assert.equal(runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env }).stdout, `error\tcannot write ${s.bindings}\n`)
+      assert.deepEqual(fs.readdirSync(s.bindings), [])
+      assert.deepEqual(fs.readdirSync(path.dirname(s.bindings)), ["bindings.lua"])
+      assert.equal(s.reloads(), 0)
     })
 
     it("leaves the bindings as they were when the new ones cannot be written", (t) => {

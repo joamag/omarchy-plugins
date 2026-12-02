@@ -157,16 +157,19 @@ copy() {
 # user's bindings cut short and a linked file stays linked. A file that
 # cannot be written ends the command with an error.
 write_changed() {
-  local target tmp
+  local target tmp mode
   [[ -f $1 && $(cat "$1") == "$2" ]] && return 1
   mkdir -p "$(dirname "$1")" 2>/dev/null && target=$(readlink -f -- "$1") &&
-    tmp=$(mktemp "$target.XXXXXX" 2>/dev/null) || fail "cannot write $1"
+    tmp=$(umask 077 && mktemp "$target.XXXXXX" 2>/dev/null) || fail "cannot write $1"
   if [[ -f $target ]]; then
-    chmod --reference="$target" "$tmp" 2>/dev/null
+    mode=$(stat -c %a -- "$target")
   else
-    chmod "$(printf '%o' $((0666 & ~$(umask))))" "$tmp" 2>/dev/null
+    mode=$(printf '%o' $((0666 & ~$(umask))))
   fi
-  { printf '%s\n' "$2" >"$tmp" && mv -f "$tmp" "$target"; } 2>/dev/null || { rm -f "$tmp"; fail "cannot write $1"; }
+  # The mode goes on once the text is in, so a read-only one still takes it,
+  # and the rename replaces the file itself, never puts it in a folder.
+  { printf '%s\n' "$2" >"$tmp" && chmod "$mode" "$tmp" && mv -fT -- "$tmp" "$target"; } 2>/dev/null ||
+    { rm -f "$tmp"; fail "cannot write $1"; }
 }
 
 # FILE without the block between BEGIN and END, nor the blank lines it
@@ -185,7 +188,8 @@ without_block() {
 set_block() {
   local file=$1 begin=$2 end=$3 kept="" next
   if [[ -f $file ]]; then
-    kept=$(without_block "$file" "$begin" "$end")
+    # A file that cannot be read is never replaced by the block alone.
+    kept=$(without_block "$file" "$begin" "$end" 2>/dev/null) || fail "cannot read $file"
   elif [[ $4 == off ]]; then
     return 0
   fi

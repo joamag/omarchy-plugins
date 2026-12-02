@@ -46,6 +46,13 @@ var TIERS = { n: "NAME", s: "ALIAS", t: "TAG", k: "RELATED" }
 // ships and not Italy's :it: flag.
 var STOP_WORDS = ["a", "an", "and", "at", "for", "in", "is", "it", "my", "of", "on", "the", "to", "with"]
 
+// The file path of a file:// URL such as Qt.resolvedUrl gives, with the
+// characters it keeps encoded (%, # and ?) decoded, so a plugin folder
+// named with one still finds emoji.sh.
+function localPath(url) {
+  return decodeURIComponent(String(url || "").replace(/^file:\/\//, ""))
+}
+
 // An own entry of a map keyed by words someone typed, so a search for
 // "constructor" is never mistaken for what every object inherits.
 function has(map, key) {
@@ -207,7 +214,9 @@ function bitCount(x) {
 // The emojis one typed word finds, each with its best match: { sc, f, word,
 // src, kind }. The whole word, or the word without a plural s, counts most,
 // then words it starts (fewer letters left, more), then words one edit away
-// (two for long words), the field's weight on top of each.
+// (two for long words), the field's weight on top of each. Close spellings
+// that tie are told apart by the word, first in sorted order, whatever order
+// they were looked at in.
 function matchToken(index, token) {
   var out = {}
   function put(word, mult, kind, bonus) {
@@ -216,7 +225,8 @@ function matchToken(index, token) {
       var i = list[j][0]
       var f = list[j][1]
       var sc = WEIGHTS[f] * mult + bonus
-      if (!out[i] || sc > out[i].sc) out[i] = { sc: sc, f: f, word: word, src: list[j][2], kind: kind }
+      var tie = out[i] && sc === out[i].sc && kind === "close" && out[i].kind === "close" && word < out[i].word
+      if (!out[i] || sc > out[i].sc || tie) out[i] = { sc: sc, f: f, word: word, src: list[j][2], kind: kind }
     }
   }
   if (has(index.vocab, token)) put(token, 1, "exact", EXACT_BONUS)

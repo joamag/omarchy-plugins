@@ -41,7 +41,7 @@ Panel {
   // nothing yet this start.
   property string keysApplied: ""
 
-  readonly property string scriptPath: String(Qt.resolvedUrl("emoji.sh")).replace(/^file:\/\//, "")
+  readonly property string scriptPath: Model.localPath(Qt.resolvedUrl("emoji.sh"))
   readonly property int tone: Math.max(0, Math.min(5, Math.round(Number(setting("skinTone", 0)) || 0)))
   readonly property bool takesKeys: setting("superCtrlE", false) === true
   readonly property var recent: Model.parseRecent(setting("recent", []), index)
@@ -235,8 +235,11 @@ Panel {
       var error = Model.actionError(keysOut.text, exitCode, exitStatus)
       if (error !== "") {
         root.showToast(error, true)
-        // Not applied: tried again the next time the popup opens.
+        // Not applied: a setting changed meanwhile goes at once, the same
+        // one is tried again the next time the popup opens.
+        var failed = root.keysApplied
         root.keysApplied = ""
+        if ((root.takesKeys ? "on" : "off") !== failed) root.syncKeys()
         return
       }
       // The setting changed again while this ran.
