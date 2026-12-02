@@ -341,12 +341,21 @@ names() {
 # keys go through GIT_CONFIG_KEY_n, since a driver may have = in its name and
 # -c splits there. A huge repository is cut short rather than waited on.
 git_status() {
-  local dir="${1:?folder required}" top scope name i record xy path head="" commit="" ahead=0 behind=0 seen="" count=0
+  local dir="${1:?folder required}" top real rel spelled scope name i record xy path head="" commit="" ahead=0 behind=0 seen="" count=0
   local -a conf=(core.fsmonitor false core.hooksPath /dev/null) vars=()
   [[ -d $dir ]] || fail "no folder at $dir"
   command -v git >/dev/null || return 0
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
   [[ -n $top && $top != *$'\n'* ]] || return 0
+  # A folder reached through a link keeps the path it was reached by, the one
+  # the widget compares with, while git gives the top as it lies on disk: the
+  # top is spelled the folder's way when that way leads to it.
+  real=$(cd -- "$dir" 2>/dev/null && pwd -P)
+  rel=${real#"$top"}
+  if [[ $dir == /* && $dir != */ && $real != "$dir" && $top != / && $dir == *"$rel" ]]; then
+    spelled=${dir%"$rel"}
+    [[ $(cd -- "$spelled" 2>/dev/null && pwd -P) == "$top" ]] && top=$spelled
+  fi
   while IFS= read -r -d '' scope && IFS= read -r -d '' name; do
     [[ $scope == local || $scope == worktree ]] || continue
     name=${name%.*}

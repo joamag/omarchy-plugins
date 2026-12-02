@@ -2823,6 +2823,23 @@ esac`)
     assert.equal(parsed.marks[`${dir}/a.txt`], "untracked")
   })
 
+  it("spells the top the way a link to the repository does", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    write(path.join(dir, "src", "app", "main.js"), "changed\n")
+    const alias = path.join(s.home, "alias")
+    fs.symlinkSync(dir, alias)
+    const parsed = Model.parseGit(s.run(["git", path.join(alias, "src")]).stdout)
+    assert.equal(parsed.root, alias)
+    assert.deepEqual(Object.entries(parsed.marks).sort(), [[`${alias}/src`, "changed"], [`${alias}/src/app`, "changed"], [`${alias}/src/app/main.js`, "modified"]])
+    assert.equal(Model.parseGit(s.run(["git", alias]).stdout).root, alias)
+    // A link to a folder inside, under a folder that is not the repository,
+    // leaves the top as git gives it.
+    fs.mkdirSync(path.join(s.home, "other"))
+    fs.symlinkSync(path.join(dir, "src"), path.join(s.home, "other", "src"))
+    assert.equal(Model.parseGit(s.run(["git", path.join(s.home, "other", "src")]).stdout).root, dir)
+  })
+
   it("leaves out a name holding a line break, but counts it", (t) => {
     const s = setup(t)
     const dir = repo(s)
