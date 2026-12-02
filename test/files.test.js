@@ -1626,10 +1626,18 @@ describe("startsName", () => {
     assert.ok(Model.startsName("é"))
   })
 
+  it("starts a name with a letter of a script without case, or its digit", () => {
+    for (const text of ["文", "ع", "א", "ก", "क", "あ", "カ", "한", "٣", "۷", "३", "７"]) assert.ok(Model.startsName(text), JSON.stringify(text))
+  })
+
   it("leaves punctuation, a space and a key with no text to their shortcuts", () => {
     for (const text of ["/", "?", ".", "<", "[", "-", " ", "\t", "\u007f", "", null, undefined]) assert.ok(!Model.startsName(text), JSON.stringify(text))
     // A dead key or an input method can send more than one character.
     assert.ok(!Model.startsName("ab"))
+  })
+
+  it("leaves the punctuation and symbols of other scripts to their shortcuts", () => {
+    for (const text of ["«", "×", "÷", "\u0301", "،", "؟", "।", "…", "€", "→", "、", "。", "「", "・", "？", "，", "￥", "\ue000"]) assert.ok(!Model.startsName(text), JSON.stringify(text))
   })
 })
 
