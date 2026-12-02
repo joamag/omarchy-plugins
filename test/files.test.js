@@ -2911,9 +2911,10 @@ esac`)
     write(path.join(dir, "README.md"), "# changed\n")
     // Stopped by its time limit once the status is out, as timeout does.
     fakeCommand(s.bin, "git", 'if [[ " $* " == *" status "* ]]; then PATH=/usr/bin:/bin git "$@"; exit 124; fi\nPATH=/usr/bin:/bin exec git "$@"')
-    const out = s.run(["git", dir]).stdout
-    assert.ok(!out.includes("repo\t") && !out.includes("changes\t"), out)
-    assert.equal(Model.parseGit(out).root, "")
+    const r = s.run(["git", dir])
+    assert.equal(r.status, 1)
+    assert.ok(!r.stdout.includes("repo\t") && !r.stdout.includes("changes\t"), r.stdout)
+    assert.equal(Model.parseGit(r.stdout).root, "")
   })
 
   it("prints nothing outside a repository, and fails for a missing folder", (t) => {

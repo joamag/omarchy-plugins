@@ -2612,15 +2612,14 @@ Panel {
     // The last answer: the same one again, as most of the regular reads
     // bring, is neither parsed nor shown again.
     property string answer: ""
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        if (gitProc.target !== root.location || text === gitProc.answer) return
-        gitProc.answer = text
-        root.git = Model.parseGit(text)
+    stdout: StdioCollector { id: gitOut; waitForEnd: true }
+    // A read that failed, cut short in a huge repository say, leaves what is
+    // shown as it is, and the regular reads with it.
+    onExited: function(exitCode) {
+      if (exitCode === 0 && target === root.location && gitOut.text !== answer) {
+        answer = gitOut.text
+        root.git = Model.parseGit(answer)
       }
-    }
-    onExited: {
       if (!again) return
       again = false
       root.readGit()

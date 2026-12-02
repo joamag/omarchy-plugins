@@ -17,6 +17,7 @@
 #     change    XY path             git status --porcelain=v2 codes, path absolute and
 #                                   spelled as DIR is, an untracked folder ends in /
 #     changes   count               all of them, though no more than GIT_LIMIT are listed
+#                                   exits 1 with no repo line when git status is cut short
 #   files.sh recent                 entry lines for the recently used files, newest first
 #   files.sh trashed                entry lines for the items in the trash
 #   files.sh search DIR QUERY [all] entry lines for the names below DIR containing QUERY
@@ -341,8 +342,8 @@ names() {
 # Git LFS, stay), hooks too, and the status takes no lock on the index. The
 # keys go through GIT_CONFIG_KEY_n, since a driver may have = in its name and
 # -c splits there. A huge repository is cut short rather than waited on,
-# and a status git did not finish names no repository, so that some of the
-# changes are not taken for all of them.
+# and a status git did not finish names no repository and fails, so that
+# some of the changes are not taken for all of them, nor for none.
 git_status() {
   local dir="${1:?folder required}" top real sub="" spelled scope name i record xy path head="" commit="" ahead=0 behind=0 seen="" whole="" count=0
   local -a conf=(core.fsmonitor false core.hooksPath /dev/null) vars=()
@@ -405,7 +406,7 @@ git_status() {
         printf 'change\t%s\t%s/%s\n' "$xy" "$top" "$path"
       fi
     done
-    [[ -n $seen && -n $whole ]] || return 0
+    [[ -n $seen && -n $whole ]] || return 1
     [[ $head == "(detached)" ]] && head=""
     [[ $commit == "(initial)" ]] && commit=""
     [[ -n $sub ]] && top=$spelled
