@@ -5725,6 +5725,9 @@ Panel {
             sourceSize.height: Math.round(mediaBox.height)
             fillMode: Image.PreserveAspectFit
             asynchronous: true
+            // A PDF with as many pages as the one before changes no count,
+            // so the count is taken again each time one is read.
+            onStatusChanged: if (status === Image.Ready && previewRoot.kind === "pdf") root.previewPages = frameCount
             onFrameCountChanged: if (previewRoot.kind === "pdf") root.previewPages = frameCount
           }
 
@@ -7274,6 +7277,8 @@ Panel {
             sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
             fillMode: Image.PreserveAspectFit
             asynchronous: true
+            // As in the preview pane: read again, the count is taken again.
+            onStatusChanged: if (status === Image.Ready && lookLayer.kind === "pdf") root.previewPages = frameCount
             onFrameCountChanged: if (lookLayer.kind === "pdf") root.previewPages = frameCount
           }
 
