@@ -9,9 +9,9 @@ import "Model.js" as Model
 
 // Folder icon in the bar; the popup is a file navigator in the spirit of
 // GNOME Files: a header with back, forward, up, the path, the filter and the
-// view switch, the tabs under it, the folder as a list, a grid or columns
-// with an optional preview, then a status line, the actions and a key hint
-// line. It pops out into a regular window with the places sidebar and docks
+// view switch, the tabs under it, the places sidebar beside the folder as a
+// list, a grid or columns with an optional preview, then a status line, the
+// actions and a key hint line. It pops out into a regular window and docks
 // back into the bar with the same tabs. Left click opens (or docks the
 // window back), right click pops out or docks, middle click opens Nautilus.
 Panel {
@@ -195,6 +195,7 @@ Panel {
 
   readonly property bool showHidden: setting("showHidden", false) === true
   readonly property bool showPreview: setting("showPreview", false) === true
+  readonly property bool showPlaces: setting("showPlaces", true) === true
   readonly property string sortKey: Model.normalizeSortKey(setting("sortKey", "name"))
   readonly property bool sortDescending: setting("sortDescending", false) === true
   readonly property int columnWidth: Model.columnWidth(setting("columnWidth", Model.COLUMN_WIDTH))
@@ -598,6 +599,10 @@ Panel {
 
   function togglePreview() {
     persistSetting("showPreview", !showPreview)
+  }
+
+  function togglePlaces() {
+    persistSetting("showPlaces", !showPlaces)
   }
 
   function sortBy(key) {
@@ -1865,7 +1870,7 @@ Panel {
   }
 
   function folderMenu() {
-    return Model.folderMenu(location, !!clipboard, showHidden, sortKey, bookmarked, chooser === null)
+    return Model.folderMenu(location, !!clipboard, showHidden, showPlaces, sortKey, bookmarked, chooser === null)
   }
 
   function settingsMenu() {
@@ -1913,6 +1918,7 @@ Panel {
     case "newfile": newItem("touch"); break
     case "selectall": selectAll(); break
     case "hidden": toggleHidden(); break
+    case "places": togglePlaces(); break
     case "nautilus": openNautilus(); break
     case "settings": openMenu(settingsMenu(), from ? from.x : -1, from ? from.y : -1, null, from !== null && from.alignRight); break
     case "extracthere": if (target && Model.isArchive(target)) extractHere(target.path, target.modified); break
@@ -2752,7 +2758,10 @@ Panel {
     open: root.opened
     focusTarget: panel.loadedContent ? panel.loadedContent.view : null
     mask: root.dragPaths.length > 0 && panel.loadedContent ? cardRegion : screenRegion
-    contentWidth: panel.fittedContentWidth(Style.space(720))
+    // Wider by the places sidebar, so the files keep their room; while its
+    // edge is dragged the sidebar takes from them, and the popup follows
+    // once it is let go.
+    contentWidth: panel.fittedContentWidth(Style.space(720 + (root.showPlaces ? root.sidebarWidth + 10 : 0)))
     contentHeight: panel.fittedContentHeight(Style.space(560))
 
     // Built the first time the popup opens rather than at shell start, on
@@ -2929,11 +2938,11 @@ Panel {
       anchors.fill: parent
       spacing: Style.space(10)
 
-      // ---------- Places sidebar, once it is a window ----------
+      // ---------- Places sidebar, unless the ⋮ menu hides it ----------
       Sidebar {
         id: sidebar
-        visible: viewRoot.windowed
-        width: viewRoot.windowed ? Math.min(Style.space(root.sidebarDrag || root.sidebarWidth), viewRoot.sidebarRoom) : 0
+        visible: root.showPlaces
+        width: root.showPlaces ? Math.min(Style.space(root.sidebarDrag || root.sidebarWidth), viewRoot.sidebarRoom) : 0
         height: parent.height
         foreground: viewRoot.foreground
 
@@ -2950,7 +2959,7 @@ Panel {
 
       Column {
         id: main
-        width: parent.width - (viewRoot.windowed ? sidebar.width + parent.spacing : 0)
+        width: parent.width - (root.showPlaces ? sidebar.width + parent.spacing : 0)
         height: parent.height
         spacing: Style.space(8)
 
@@ -5944,7 +5953,7 @@ Panel {
     StepScroll { flick: previewFlick; pitch: Style.space(20) }
   }
 
-  // The window's sidebar: the standard folders, the bookmarks Nautilus
+  // The places sidebar: the standard folders, the bookmarks Nautilus
   // shares, drives with their free space and eject or mount, Recent and
   // the Trash. Folders take drops.
   component Sidebar: Item {

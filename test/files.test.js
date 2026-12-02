@@ -2254,29 +2254,39 @@ describe("itemMenu", () => {
 
 describe("folderMenu", () => {
   it("offers new, paste, the sort columns, bookmark and Nautilus for a folder", () => {
-    const menu = Model.folderMenu(HOME, false, true, "size", false)
-    assert.deepEqual(menu.map((i) => i.id), ["newfolder", "newfile", "paste", "selectall", "hidden", "sort:name", "sort:modified", "sort:size", "sort:type", "bookmark", "nautilus"])
+    const menu = Model.folderMenu(HOME, false, true, true, "size", false)
+    assert.deepEqual(menu.map((i) => i.id), ["newfolder", "newfile", "paste", "selectall", "hidden", "places", "sort:name", "sort:modified", "sort:size", "sort:type", "bookmark", "nautilus"])
     assert.equal(menu.find((i) => i.id === "paste").disabled, true)
     assert.equal(menu.find((i) => i.id === "hidden").label, "Hide hidden files")
     assert.equal(menu.find((i) => i.id === "hidden").icon, Model.GLYPHS.hiddenHidden)
-    assert.equal(Model.folderMenu(HOME, false, false, "name", false).find((i) => i.id === "hidden").icon, Model.GLYPHS.hiddenShown)
+    assert.equal(Model.folderMenu(HOME, false, false, true, "name", false).find((i) => i.id === "hidden").icon, Model.GLYPHS.hiddenShown)
     assert.match(menu.find((i) => i.id === "sort:size").label, /✓$/)
-    assert.equal(Model.folderMenu(HOME, true, false, "name", true).find((i) => i.id === "bookmark").label, "Remove bookmark")
+    assert.equal(Model.folderMenu(HOME, true, false, true, "name", true).find((i) => i.id === "bookmark").label, "Remove bookmark")
+  })
+
+  it("shows or hides the places sidebar from any folder, the Trash too", () => {
+    const shown = Model.folderMenu(HOME, false, false, true, "name", false).find((i) => i.id === "places")
+    assert.equal(shown.label, "Hide places")
+    assert.equal(shown.icon, Model.GLYPHS.placesHidden)
+    const hidden = Model.folderMenu(HOME, false, false, false, "name", false).find((i) => i.id === "places")
+    assert.equal(hidden.label, "Show places")
+    assert.equal(hidden.icon, Model.GLYPHS.placesShown)
+    assert.equal(Model.folderMenu(Model.TRASH, false, false, false, "name", false, true).find((i) => i.id === "places").label, "Show places")
   })
 
   it("offers to extract the whole archive from inside it", () => {
-    assert.deepEqual(Model.folderMenu(Model.archiveLocation(ZIP, "docs"), true, false, "name", false).map((i) => i.id), ["extractall", "selectall", "hidden", "sort:name", "sort:modified", "sort:size", "sort:type"])
+    assert.deepEqual(Model.folderMenu(Model.archiveLocation(ZIP, "docs"), true, false, true, "name", false).map((i) => i.id), ["extractall", "selectall", "hidden", "places", "sort:name", "sort:modified", "sort:size", "sort:type"])
   })
 
-  it("keeps Recent to selection and view, and the Trash to emptying", () => {
-    assert.deepEqual(Model.folderMenu(Model.RECENT, true, false, "name", false).map((i) => i.id), ["selectall", "hidden", "sort:name", "sort:modified", "sort:size", "sort:type"])
-    assert.deepEqual(Model.folderMenu(Model.TRASH, true, false, "name", false).map((i) => i.id), ["emptytrash"])
+  it("keeps Recent to selection and view, and the Trash to emptying and the places", () => {
+    assert.deepEqual(Model.folderMenu(Model.RECENT, true, false, true, "name", false).map((i) => i.id), ["selectall", "hidden", "places", "sort:name", "sort:modified", "sort:size", "sort:type"])
+    assert.deepEqual(Model.folderMenu(Model.TRASH, true, false, true, "name", false).map((i) => i.id), ["emptytrash", "places"])
   })
 
   it("ends with Settings when it is offered, in the Trash too", () => {
-    assert.equal(Model.folderMenu(HOME, false, false, "name", false, true).at(-1).id, "settings")
-    assert.deepEqual(Model.folderMenu(Model.TRASH, false, false, "name", false, true).map((i) => i.id), ["emptytrash", "settings"])
-    assert.ok(!Model.folderMenu(HOME, false, false, "name", false, false).some((i) => i.id === "settings"))
+    assert.equal(Model.folderMenu(HOME, false, false, true, "name", false, true).at(-1).id, "settings")
+    assert.deepEqual(Model.folderMenu(Model.TRASH, false, false, true, "name", false, true).map((i) => i.id), ["emptytrash", "places", "settings"])
+    assert.ok(!Model.folderMenu(HOME, false, false, true, "name", false, false).some((i) => i.id === "settings"))
   })
 })
 

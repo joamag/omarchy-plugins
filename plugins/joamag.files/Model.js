@@ -44,6 +44,8 @@ var GLYPHS = {
   eject: "󰇪",
   hiddenShown: "󰈈",
   hiddenHidden: "󰈉",
+  placesShown: "",
+  placesHidden: "",
   branch: "󰘬"
 }
 // The mark a changed row carries in a repository, by gitKind, as VS Code's
@@ -1855,10 +1857,12 @@ function itemMenu(entry, count, clipboard, bookmarked) {
 }
 
 // Right click on empty space, and the header's ⋮ button; with SETTINGS,
-// the widget's Settings last, which a dialog on screen leaves out.
-function folderMenu(path, clipboard, showHidden, sortKey, bookmarked, settings) {
+// the widget's Settings last, which a dialog on screen leaves out. The
+// places sidebar is shown or hidden from any folder, the Trash included.
+function folderMenu(path, clipboard, showHidden, showPlaces, sortKey, bookmarked, settings) {
   var tail = settings ? [{ id: "settings", label: "Settings", icon: "󰒓" }] : []
-  if (path === TRASH) return [{ id: "emptytrash", label: "Empty Trash", icon: "󰆴", danger: true }].concat(tail)
+  var places = { id: "places", label: showPlaces ? "Hide places" : "Show places", icon: showPlaces ? GLYPHS.placesHidden : GLYPHS.placesShown }
+  if (path === TRASH) return [{ id: "emptytrash", label: "Empty Trash", icon: "󰆴", danger: true }, places].concat(tail)
   var items = []
   if (isArchiveLocation(path)) items.push({ id: "extractall", label: "Extract the archive here", icon: "󰇚", shortcut: "E" })
   if (!isVirtual(path)) {
@@ -1868,6 +1872,7 @@ function folderMenu(path, clipboard, showHidden, sortKey, bookmarked, settings) 
   }
   items.push({ id: "selectall", label: "Select all", icon: "󰄬", shortcut: "Ctrl+A" })
   items.push({ id: "hidden", label: showHidden ? "Hide hidden files" : "Show hidden files", icon: showHidden ? GLYPHS.hiddenHidden : GLYPHS.hiddenShown, shortcut: "Ctrl+H" })
+  items.push(places)
   for (var i = 0; i < SORT_KEYS.length; i++) items.push({ id: "sort:" + SORT_KEYS[i].key, label: "Sort by " + SORT_KEYS[i].label.toLowerCase() + (sortKey === SORT_KEYS[i].key ? "  ✓" : ""), icon: "󰒺" })
   if (!isVirtual(path)) {
     items.push({ id: "bookmark", label: bookmarked ? "Remove bookmark" : "Bookmark this folder", icon: "󰃀", shortcut: "Ctrl+D" })
