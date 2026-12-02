@@ -339,9 +339,11 @@ names() {
 # are switched off for the repository's own drivers (the user's own, such as
 # Git LFS, stay), hooks too, and the status takes no lock on the index. The
 # keys go through GIT_CONFIG_KEY_n, since a driver may have = in its name and
-# -c splits there. A huge repository is cut short rather than waited on.
+# -c splits there. A huge repository is cut short rather than waited on,
+# and a status git did not finish names no repository, so that some of the
+# changes are not taken for all of them.
 git_status() {
-  local dir="${1:?folder required}" top real rel spelled scope name i record xy path head="" commit="" ahead=0 behind=0 seen="" count=0
+  local dir="${1:?folder required}" top real rel spelled scope name i record xy path head="" commit="" ahead=0 behind=0 seen="" whole="" count=0
   local -a conf=(core.fsmonitor false core.hooksPath /dev/null) vars=()
   [[ -d $dir ]] || fail "no folder at $dir"
   command -v git >/dev/null || return 0
@@ -365,11 +367,13 @@ git_status() {
     vars+=("GIT_CONFIG_KEY_$((i / 2))=${conf[i]}" "GIT_CONFIG_VALUE_$((i / 2))=${conf[i + 1]}")
   done
   { timeout 5 env GIT_CONFIG_COUNT=$((${#conf[@]} / 2)) "${vars[@]}" \
-      git -C "$dir" --no-optional-locks status --porcelain=v2 --branch -z --ignore-submodules=all 2>/dev/null
+      git -C "$dir" --no-optional-locks status --porcelain=v2 --branch -z --ignore-submodules=all 2>/dev/null &&
+      printf '# whole\0'
   } | {
     while IFS= read -r -d '' record; do
       path=""
       case $record in
+        "# whole") whole=1 ;;
         "# branch.oid "*) commit=${record#"# branch.oid "}; seen=1 ;;
         "# branch.head "*) head=${record#"# branch.head "} ;;
         "# branch.ab "*) read -r ahead behind <<<"${record#"# branch.ab "}" ;;
@@ -387,7 +391,7 @@ git_status() {
       [[ $path != *$'\n'* ]] || continue
       (( count > GIT_LIMIT )) || printf 'change\t%s\t%s/%s\n' "$xy" "$top" "$path"
     done
-    [[ -n $seen ]] || return 0
+    [[ -n $seen && -n $whole ]] || return 0
     [[ $head == "(detached)" ]] && head=""
     [[ $commit == "(initial)" ]] && commit=""
     printf 'repo\t%s\t%s\t%d\t%d\t%s\n' "$head" "${commit:0:7}" "${ahead#+}" "${behind#-}" "$top"

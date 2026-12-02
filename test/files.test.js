@@ -2859,6 +2859,17 @@ esac`)
     assert.ok(out.endsWith("changes\t5001\n"))
   })
 
+  it("names no repository when git is cut short", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    write(path.join(dir, "README.md"), "# changed\n")
+    // Stopped by its time limit once the status is out, as timeout does.
+    fakeCommand(s.bin, "git", 'if [[ " $* " == *" status "* ]]; then PATH=/usr/bin:/bin git "$@"; exit 124; fi\nPATH=/usr/bin:/bin exec git "$@"')
+    const out = s.run(["git", dir]).stdout
+    assert.ok(!out.includes("repo\t") && !out.includes("changes\t"), out)
+    assert.equal(Model.parseGit(out).root, "")
+  })
+
   it("prints nothing outside a repository, and fails for a missing folder", (t) => {
     const s = setup(t)
     assert.equal(s.run(["git", s.home]).stdout, "")
