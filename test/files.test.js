@@ -2860,11 +2860,29 @@ esac`)
     assert.equal(parsed.root, alias)
     assert.deepEqual(Object.entries(parsed.marks).sort(), [[`${alias}/src`, "changed"], [`${alias}/src/app`, "changed"], [`${alias}/src/app/main.js`, "modified"]])
     assert.equal(Model.parseGit(s.run(["git", alias]).stdout).root, alias)
-    // A link to a folder inside, under a folder that is not the repository,
-    // leaves the top as git gives it.
-    fs.mkdirSync(path.join(s.home, "other"))
-    fs.symlinkSync(path.join(dir, "src"), path.join(s.home, "other", "src"))
-    assert.equal(Model.parseGit(s.run(["git", path.join(s.home, "other", "src")]).stdout).root, dir)
+  })
+
+  it("lets a link into the repository stand for its top", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    write(path.join(dir, "src", "app", "main.js"), "changed\n")
+    write(path.join(dir, "README.md"), "# changed\n")
+    // Under a folder that is not the repository, and under one that is.
+    const link = path.join(s.home, "other", "src")
+    fs.mkdirSync(path.dirname(link))
+    fs.symlinkSync(path.join(dir, "src"), link)
+    fs.symlinkSync("src", path.join(dir, "code"))
+    for (const top of [link, path.join(dir, "code")]) {
+      const parsed = Model.parseGit(s.run(["git", path.join(top, "app")]).stdout)
+      assert.deepEqual([parsed.root, parsed.branch, parsed.count], [top, "main", 3])
+      assert.deepEqual(Object.entries(parsed.marks).sort(), [[`${top}/app`, "changed"], [`${top}/app/main.js`, "modified"]])
+    }
+    // An untracked folder holding the link holds all that is below it.
+    write(path.join(dir, "new", "deep", "a.txt"), "")
+    fs.symlinkSync(path.join(dir, "new", "deep"), path.join(s.home, "deep"))
+    const parsed = Model.parseGit(s.run(["git", path.join(s.home, "deep")]).stdout)
+    assert.equal(parsed.root, path.join(s.home, "deep"))
+    assert.equal(Model.gitMark(parsed, path.join(s.home, "deep", "a.txt")), "untracked")
   })
 
   it("leaves out a name holding a line break, but counts it", (t) => {

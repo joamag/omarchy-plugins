@@ -12,9 +12,10 @@
 #   files.sh git DIR                the repository holding DIR, nothing outside one:
 #     repo      branch commit ahead behind top   branch empty when detached, commit
 #                                   empty before the first one, top last as it may
-#                                   hold a tab
-#     change    XY path             git status --porcelain=v2 codes, path absolute, an
-#                                   untracked folder ends in /
+#                                   hold a tab; a link into the repository that DIR
+#                                   was reached through stands for its top
+#     change    XY path             git status --porcelain=v2 codes, path absolute and
+#                                   spelled as DIR is, an untracked folder ends in /
 #     changes   count               all of them, though no more than GIT_LIMIT are listed
 #   files.sh recent                 entry lines for the recently used files, newest first
 #   files.sh trashed                entry lines for the items in the trash
@@ -343,20 +344,23 @@ names() {
 # and a status git did not finish names no repository, so that some of the
 # changes are not taken for all of them.
 git_status() {
-  local dir="${1:?folder required}" top real rel spelled scope name i record xy path head="" commit="" ahead=0 behind=0 seen="" whole="" count=0
+  local dir="${1:?folder required}" top real sub="" spelled scope name i record xy path head="" commit="" ahead=0 behind=0 seen="" whole="" count=0
   local -a conf=(core.fsmonitor false core.hooksPath /dev/null) vars=()
   [[ -d $dir ]] || fail "no folder at $dir"
   command -v git >/dev/null || return 0
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
   [[ -n $top && $top != *$'\n'* ]] || return 0
   # A folder reached through a link keeps the path it was reached by, the one
-  # the widget compares with, while git gives the top as it lies on disk: the
-  # top is spelled the folder's way when that way leads to it.
+  # the widget compares with, while git gives paths as they lie on disk. They
+  # are spelled the folder's way from the highest folder that way leads to:
+  # the top, or else the folder sub below it, which then stands for the top.
   real=$(cd -- "$dir" 2>/dev/null && pwd -P)
-  rel=${real#"$top"}
-  if [[ $dir == /* && $dir != */ && $real != "$dir" && $top != / && $dir == *"$rel" ]]; then
-    spelled=${dir%"$rel"}
-    [[ $(cd -- "$spelled" 2>/dev/null && pwd -P) == "$top" ]] && top=$spelled
+  if [[ $dir == /* && $dir != */ && -n $real && $real != "$dir" && $top != / ]]; then
+    sub=$real spelled=$dir
+    while [[ $sub != "$top" && ${spelled%/*} != "${sub%/*}" && $(cd -- "${spelled%/*}/" 2>/dev/null && pwd -P) == "${sub%/*}" ]]; do
+      sub=${sub%/*} spelled=${spelled%/*}
+    done
+    if [[ $sub == "$top" ]]; then top=$spelled sub=""; else sub=${sub#"$top"/}; fi
   fi
   while IFS= read -r -d '' scope && IFS= read -r -d '' name; do
     [[ $scope == local || $scope == worktree ]] || continue
@@ -389,11 +393,22 @@ git_status() {
       # The widget reads a line at a time, so a name holding one is counted
       # but left out of the lines.
       [[ $path != *$'\n'* ]] || continue
-      (( count > GIT_LIMIT )) || printf 'change\t%s\t%s/%s\n' "$xy" "$top" "$path"
+      (( count > GIT_LIMIT )) && continue
+      if [[ -z $sub ]]; then
+        printf 'change\t%s\t%s/%s\n' "$xy" "$top" "$path"
+      elif [[ $path == "$sub"/* ]]; then
+        printf 'change\t%s\t%s/%s\n' "$xy" "$spelled" "${path#"$sub"/}"
+      elif [[ $path == */ && $sub/ == "$path"* ]]; then
+        # An untracked folder holding sub holds all that is below it.
+        printf 'change\t%s\t%s/\n' "$xy" "$spelled"
+      else
+        printf 'change\t%s\t%s/%s\n' "$xy" "$top" "$path"
+      fi
     done
     [[ -n $seen && -n $whole ]] || return 0
     [[ $head == "(detached)" ]] && head=""
     [[ $commit == "(initial)" ]] && commit=""
+    [[ -n $sub ]] && top=$spelled
     printf 'repo\t%s\t%s\t%d\t%d\t%s\n' "$head" "${commit:0:7}" "${ahead#+}" "${behind#-}" "$top"
     printf 'changes\t%d\n' "$count"
   }
