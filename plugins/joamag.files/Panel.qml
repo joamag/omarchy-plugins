@@ -3738,15 +3738,21 @@ Panel {
       z: 100
 
       // On the press, whatever the pointer does after: a side button
-      // often nudges the mouse, which would cancel a tap.
-      MouseArea {
+      // often nudges the mouse, which would cancel a tap. A handler, as a
+      // MouseArea has a cursor of its own, the arrow, and over the whole
+      // view it would hide every other; in an item of its own, since the
+      // handler below would otherwise take every press from it.
+      Item {
         anchors.fill: parent
-        acceptedButtons: Qt.BackButton | Qt.ForwardButton
-        onPressed: function(mouse) {
-          // Not while a card asks something, as with the keys.
-          if (root.confirm || root.conflictJob || root.chooserClash) return
-          if (mouse.button === Qt.BackButton) root.back()
-          else root.forward()
+
+        PointHandler {
+          acceptedButtons: Qt.BackButton | Qt.ForwardButton
+          onActiveChanged: {
+            // Not while a card asks something, as with the keys.
+            if (!active || root.confirm || root.conflictJob || root.chooserClash) return
+            if (point.pressedButtons & Qt.BackButton) root.back()
+            else root.forward()
+          }
         }
       }
 
@@ -3768,10 +3774,11 @@ Panel {
   // Discrete wheel scrolling: a notch moves the view a whole number of rows
   // (the system's wheel step) and lands on a row edge, with no glide, so the
   // files stay where the wheel left them; a touchpad's small deltas add up
-  // to whole rows. It lies over the view and takes only the wheel, so
-  // clicks, hovers and drags reach the rows. A sideways wheel (or
-  // Shift+wheel) moves SIDEWAYS a column at a time, for the columns view.
-  // The views do not flick: pressing and dragging moves files instead.
+  // to whole rows. It lies under the view and takes only the wheel, which
+  // the view, not flicking, leaves to it: clicks, hovers and drags reach
+  // the rows, and the cursors on them show over its own. A sideways wheel
+  // (or Shift+wheel) moves SIDEWAYS a column at a time, for the columns
+  // view. The views do not flick: pressing and dragging moves files instead.
   component StepScroll: MouseArea {
     id: stepScroll
     required property Flickable flick
@@ -3782,6 +3789,7 @@ Panel {
     property real carry: 0
     property real sideCarry: 0
     anchors.fill: flick
+    z: -1
     acceptedButtons: Qt.NoButton
     onWheel: function(wheel) {
       var dx = wheel.angleDelta.x || wheel.pixelDelta.x
