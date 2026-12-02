@@ -2806,14 +2806,14 @@ esac`)
     assert.equal(s.run(["git", fresh]).stdout, `change\t??\t${fresh}/a.txt\nrepo\t${fresh}\tmain\t\t0\t0\nchanges\t1\n`)
   })
 
-  it("leaves out a name holding a line break", (t) => {
+  it("leaves out a name holding a line break, but counts it", (t) => {
     const s = setup(t)
     const dir = repo(s)
     write(path.join(dir, "two\nlines.txt"), "")
     write(path.join(dir, "fine.txt"), "")
     const out = s.run(["git", dir]).stdout
     assert.deepEqual(out.split("\n").filter((l) => l.startsWith("change\t")), [`change\t??\t${dir}/fine.txt`])
-    assert.ok(out.endsWith("changes\t1\n"), out)
+    assert.ok(out.endsWith("changes\t2\n"), out)
   })
 
   it("lists no more than its limit of changes, but counts them all", (t) => {

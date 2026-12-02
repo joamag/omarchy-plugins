@@ -370,9 +370,11 @@ git_status() {
         "u "*) xy=${record:2:2}; path=${record#* * * * * * * * * * } ;;
         "? "*) xy="??"; path=${record#? } ;;
       esac
-      # The widget reads a line at a time, so a name holding one is left out.
-      [[ -n $path && $path != *$'\n'* ]] || continue
+      [[ -n $path ]] || continue
       count=$((count + 1))
+      # The widget reads a line at a time, so a name holding one is counted
+      # but left out of the lines.
+      [[ $path != *$'\n'* ]] || continue
       (( count > GIT_LIMIT )) || printf 'change\t%s\t%s/%s\n' "$xy" "$top" "$path"
     done
     [[ -n $seen ]] || return 0
