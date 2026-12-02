@@ -196,6 +196,7 @@ Panel {
   readonly property bool showHidden: setting("showHidden", false) === true
   readonly property bool showPreview: setting("showPreview", false) === true
   readonly property bool showPlaces: setting("showPlaces", true) === true
+  readonly property bool typeToJump: setting("typeToJump", false) === true
   readonly property string sortKey: Model.normalizeSortKey(setting("sortKey", "name"))
   readonly property bool sortDescending: setting("sortDescending", false) === true
   readonly property int columnWidth: Model.columnWidth(setting("columnWidth", Model.COLUMN_WIDTH))
@@ -603,6 +604,10 @@ Panel {
 
   function togglePlaces() {
     persistSetting("showPlaces", !showPlaces)
+  }
+
+  function toggleTypeToJump() {
+    persistSetting("typeToJump", !typeToJump)
   }
 
   function sortBy(key) {
@@ -1870,7 +1875,7 @@ Panel {
   }
 
   function folderMenu() {
-    return Model.folderMenu(location, !!clipboard, showHidden, showPlaces, sortKey, bookmarked, chooser === null)
+    return Model.folderMenu(location, !!clipboard, showHidden, showPlaces, typeToJump, sortKey, bookmarked, chooser === null)
   }
 
   function settingsMenu() {
@@ -1919,6 +1924,7 @@ Panel {
     case "selectall": selectAll(); break
     case "hidden": toggleHidden(); break
     case "places": togglePlaces(); break
+    case "typetojump": toggleTypeToJump(); break
     case "nautilus": openNautilus(); break
     case "settings": openMenu(settingsMenu(), from ? from.x : -1, from ? from.y : -1, null, from !== null && from.alignRight); break
     case "extracthere": if (target && Model.isArchive(target)) extractHere(target.path, target.modified); break
@@ -2257,6 +2263,17 @@ Panel {
         return true
       }
       return false
+    }
+    // Typing to jump: a letter or a digit starts a name, as f does, and Alt
+    // with one does what that key alone does otherwise.
+    if (typeToJump && !alt && Model.startsName(text)) {
+      startFind()
+      findTo(text)
+      return true
+    }
+    if (typeToJump && alt && Model.altChar(key, shift) !== "") {
+      text = Model.altChar(key, shift)
+      alt = false
     }
     if (alt) {
       if (key === Qt.Key_Left) back()
@@ -3599,7 +3616,7 @@ Panel {
           Text {
             width: parent.width
             textFormat: Text.StyledText
-            text: Model.hintLine(Model.hints(root.hintMode))
+            text: Model.hintLine(Model.hints(root.hintMode, root.typeToJump))
             color: viewRoot.foreground
             opacity: 0.45
             font.family: root.fontFamily
@@ -6509,12 +6526,13 @@ Panel {
                 elide: Text.ElideRight
               }
 
-              // The shortcut, or the tick of a setting that is on.
+              // The shortcut, as typing to jump has it, or the tick of a
+              // setting that is on.
               Text {
                 id: menuShortcut
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                text: menuItem.modelData.checked ? "✓" : menuItem.modelData.shortcut || ""
+                text: menuItem.modelData.checked ? "✓" : root.typeToJump ? Model.altKey(menuItem.modelData.shortcut || "") : menuItem.modelData.shortcut || ""
                 color: menuLayer.foreground
                 opacity: menuItem.modelData.checked ? 1 : 0.45
                 font.family: root.fontFamily
@@ -6577,7 +6595,7 @@ Panel {
       rowSpacing: Style.space(3)
 
       Repeater {
-        model: Model.KEYS
+        model: Model.keySheet(root.typeToJump)
 
         Row {
           required property var modelData

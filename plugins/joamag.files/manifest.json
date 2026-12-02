@@ -22,6 +22,7 @@
       "showHidden": false,
       "showPreview": false,
       "showPlaces": true,
+      "typeToJump": false,
       "sortKey": "name",
       "sortDescending": false,
       "columnWidth": 190,
@@ -53,6 +54,12 @@
         "type": "boolean",
         "label": "Show the places sidebar",
         "defaultValue": true
+      },
+      {
+        "key": "typeToJump",
+        "type": "boolean",
+        "label": "Type a name to jump to it, with Alt for the letter keys",
+        "defaultValue": false
       },
       {
         "key": "sortKey",

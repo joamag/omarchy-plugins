@@ -1618,6 +1618,44 @@ describe("typeAheadIndex", () => {
   })
 })
 
+describe("startsName", () => {
+  it("starts a name with a letter, in either case, or a digit", () => {
+    assert.ok(Model.startsName("a"))
+    assert.ok(Model.startsName("Z"))
+    assert.ok(Model.startsName("7"))
+    assert.ok(Model.startsName("é"))
+  })
+
+  it("leaves punctuation, a space and a key with no text to their shortcuts", () => {
+    for (const text of ["/", "?", ".", "<", "[", "-", " ", "\t", "\u007f", "", null, undefined]) assert.ok(!Model.startsName(text), JSON.stringify(text))
+    // A dead key or an input method can send more than one character.
+    assert.ok(!Model.startsName("ab"))
+  })
+})
+
+describe("altChar", () => {
+  it("names a letter key by its small letter, the capital with Shift", () => {
+    // Qt.Key_J and Qt.Key_E, the ASCII capitals.
+    assert.equal(Model.altChar(0x4a, false), "j")
+    assert.equal(Model.altChar(0x4a, true), "J")
+    assert.equal(Model.altChar(0x45, true), "E")
+    assert.equal(Model.altChar(0x41, false), "a")
+    assert.equal(Model.altChar(0x5a, false), "z")
+  })
+
+  it("names a digit key by its digit, Shift or not", () => {
+    assert.equal(Model.altChar(0x31, false), "1")
+    assert.equal(Model.altChar(0x39, true), "9")
+    assert.equal(Model.altChar(0x30, false), "0")
+  })
+
+  it("names no other key", () => {
+    // Qt.Key_Space, Qt.Key_Slash, Qt.Key_Up, and the codes either side of
+    // the letters and the digits.
+    for (const key of [0x20, 0x2f, 0x01000013, 0x40, 0x5b, 0x3a, 0x61, 0, -1]) assert.equal(Model.altChar(key, false), "", key.toString(16))
+  })
+})
+
 describe("wheelRows", () => {
   it("turns a notch into the wheel step, up positive", () => {
     assert.deepEqual(Model.wheelRows(0, 120, 3), { rows: 3, carry: 0 })
@@ -2161,6 +2199,19 @@ describe("tooltip", () => {
   })
 })
 
+describe("altKey", () => {
+  it("puts Alt before a letter, a pair of letters and the tab digits", () => {
+    assert.equal(Model.altKey("j"), "Alt+j")
+    assert.equal(Model.altKey("E"), "Alt+E")
+    assert.equal(Model.altKey("j/k"), "Alt+j/k")
+    assert.equal(Model.altKey("1-9"), "Alt+1-9")
+  })
+
+  it("leaves a key that types no name as it is", () => {
+    for (const key of ["Ctrl+A", "Ctrl+H", "Space", "Enter", "Esc", "Tab", "?", "/", ".", "< >", "[ ]", "Shift+↓", "Alt+←", "2", "click", ""]) assert.equal(Model.altKey(key), key)
+  })
+})
+
 describe("hints", () => {
   it("picks the hint line for the mode", () => {
     assert.equal(Model.hints("rename"), Model.HINTS.rename)
@@ -2171,6 +2222,43 @@ describe("hints", () => {
     assert.equal(Model.hints("find")[0].label, "the start of a name")
     assert.equal(Model.hints("chooser")[2].key, "Ctrl+S")
     assert.equal(Model.hints("whatever"), Model.HINTS.browse)
+  })
+
+  it("gives the letters Alt while typing jumps, and f's find to the typing", () => {
+    const keys = (mode) => Model.hints(mode, true).map((h) => h.key)
+    assert.deepEqual(keys("browse"), ["Alt+j/k", "Alt+l", "Alt+h", "Space", "Alt+y", "Alt+x", "Alt+p", "Alt+r", "Alt+a", "Alt+d", "Alt+o", "/", "type", "Alt+g", "Alt+w", "?"])
+    assert.deepEqual(Model.hints("browse", true).map((h) => h.label), Model.HINTS.browse.map((h) => h.label))
+    assert.deepEqual(keys("archive"), ["Alt+j/k", "Alt+l", "Alt+h", "Space", "Alt+y", "Alt+E", "Alt+g", "?"])
+    assert.deepEqual(keys("trash"), ["Alt+j/k", "Enter", "Space", "Delete", "Alt+g", "?"])
+    // A field or a card has the keys: nothing changes there.
+    for (const mode of ["find", "filter", "rename", "prompt", "path", "jump", "chooser"]) assert.deepEqual(Model.hints(mode, true), Model.HINTS[mode], mode)
+    // The table itself stays as it was.
+    assert.equal(Model.HINTS.browse[0].key, "j/k")
+    assert.equal(Model.hints("browse", false), Model.HINTS.browse)
+  })
+})
+
+describe("keySheet", () => {
+  it("lists the keys as they are when typing does not jump", () => {
+    assert.equal(Model.keySheet(false), Model.KEYS)
+    assert.equal(Model.keySheet(undefined), Model.KEYS)
+  })
+
+  it("gives every letter shortcut Alt while typing jumps, and keeps the rest", () => {
+    const sheet = Model.keySheet(true)
+    const row = (what) => sheet.find((r) => r[1] === what)[0]
+    assert.equal(sheet.length, Model.KEYS.length)
+    assert.deepEqual(sheet.map((r) => r[1]), Model.KEYS.map((r) => r[1]))
+    assert.equal(row("Move"), "Alt+j Alt+k  ↓ ↑")
+    assert.equal(row("Extend the selection"), "Alt+J Alt+K  Shift+↓ ↑")
+    assert.equal(row("Up a folder"), "Alt+h  Backspace  Alt+↑")
+    assert.equal(row("Find a name by typing its start"), "Type  Alt+f")
+    assert.equal(row("Go to a tab"), "Alt+1-9")
+    assert.equal(row("List, grid, columns"), "Alt+v  Ctrl+1 2 3")
+    assert.equal(row("Extract the archive here"), "Alt+E")
+    // The large preview and the keys with no letter keep theirs.
+    for (const what of ["Play or pause", "Back, forward", "Select all", "Folder in a new tab", "Previous, next tab", "Hidden files", "Clear, then close", "Next widget"]) assert.equal(row(what), Model.KEYS.find((r) => r[1] === what)[0], what)
+    assert.equal(Model.KEYS[0][0], "j k  ↓ ↑")
   })
 })
 
@@ -2254,39 +2342,52 @@ describe("itemMenu", () => {
 
 describe("folderMenu", () => {
   it("offers new, paste, the sort columns, bookmark and Nautilus for a folder", () => {
-    const menu = Model.folderMenu(HOME, false, true, true, "size", false)
-    assert.deepEqual(menu.map((i) => i.id), ["newfolder", "newfile", "paste", "selectall", "hidden", "places", "sort:name", "sort:modified", "sort:size", "sort:type", "bookmark", "nautilus"])
+    const menu = Model.folderMenu(HOME, false, true, true, false, "size", false)
+    assert.deepEqual(menu.map((i) => i.id), ["newfolder", "newfile", "paste", "selectall", "hidden", "places", "typetojump", "sort:name", "sort:modified", "sort:size", "sort:type", "bookmark", "nautilus"])
     assert.equal(menu.find((i) => i.id === "paste").disabled, true)
     assert.equal(menu.find((i) => i.id === "hidden").label, "Hide hidden files")
     assert.equal(menu.find((i) => i.id === "hidden").icon, Model.GLYPHS.hiddenHidden)
-    assert.equal(Model.folderMenu(HOME, false, false, true, "name", false).find((i) => i.id === "hidden").icon, Model.GLYPHS.hiddenShown)
+    assert.equal(Model.folderMenu(HOME, false, false, true, false, "name", false).find((i) => i.id === "hidden").icon, Model.GLYPHS.hiddenShown)
     assert.match(menu.find((i) => i.id === "sort:size").label, /✓$/)
-    assert.equal(Model.folderMenu(HOME, true, false, true, "name", true).find((i) => i.id === "bookmark").label, "Remove bookmark")
+    assert.equal(Model.folderMenu(HOME, true, false, true, false, "name", true).find((i) => i.id === "bookmark").label, "Remove bookmark")
   })
 
   it("shows or hides the places sidebar from any folder, the Trash too", () => {
-    const shown = Model.folderMenu(HOME, false, false, true, "name", false).find((i) => i.id === "places")
+    const shown = Model.folderMenu(HOME, false, false, true, false, "name", false).find((i) => i.id === "places")
     assert.equal(shown.label, "Hide places")
     assert.equal(shown.icon, Model.GLYPHS.placesHidden)
-    const hidden = Model.folderMenu(HOME, false, false, false, "name", false).find((i) => i.id === "places")
+    const hidden = Model.folderMenu(HOME, false, false, false, false, "name", false).find((i) => i.id === "places")
     assert.equal(hidden.label, "Show places")
     assert.equal(hidden.icon, Model.GLYPHS.placesShown)
-    assert.equal(Model.folderMenu(Model.TRASH, false, false, false, "name", false, true).find((i) => i.id === "places").label, "Show places")
+    assert.equal(Model.folderMenu(Model.TRASH, false, false, false, false, "name", false, true).find((i) => i.id === "places").label, "Show places")
+  })
+
+  it("ticks typing to jump on and off from any folder, the Trash too", () => {
+    const on = Model.folderMenu(HOME, false, false, true, true, "name", false).find((i) => i.id === "typetojump")
+    assert.equal(on.label, "Type to jump")
+    assert.equal(on.icon, Model.GLYPHS.typeToJump)
+    assert.equal(on.checked, true)
+    // The tick is the menu's, apart from the label, as with the settings.
+    assert.ok(!on.label.includes("✓"))
+    assert.equal(Model.folderMenu(HOME, false, false, true, false, "name", false).find((i) => i.id === "typetojump").checked, false)
+    assert.equal(Model.folderMenu(HOME, false, false, true, undefined, "name", false).find((i) => i.id === "typetojump").checked, false)
+    assert.equal(Model.folderMenu(Model.TRASH, false, false, true, true, "name", false).find((i) => i.id === "typetojump").checked, true)
+    assert.equal(Model.folderMenu(Model.RECENT, false, false, true, true, "name", false).find((i) => i.id === "typetojump").checked, true)
   })
 
   it("offers to extract the whole archive from inside it", () => {
-    assert.deepEqual(Model.folderMenu(Model.archiveLocation(ZIP, "docs"), true, false, true, "name", false).map((i) => i.id), ["extractall", "selectall", "hidden", "places", "sort:name", "sort:modified", "sort:size", "sort:type"])
+    assert.deepEqual(Model.folderMenu(Model.archiveLocation(ZIP, "docs"), true, false, true, false, "name", false).map((i) => i.id), ["extractall", "selectall", "hidden", "places", "typetojump", "sort:name", "sort:modified", "sort:size", "sort:type"])
   })
 
-  it("keeps Recent to selection and view, and the Trash to emptying and the places", () => {
-    assert.deepEqual(Model.folderMenu(Model.RECENT, true, false, true, "name", false).map((i) => i.id), ["selectall", "hidden", "places", "sort:name", "sort:modified", "sort:size", "sort:type"])
-    assert.deepEqual(Model.folderMenu(Model.TRASH, true, false, true, "name", false).map((i) => i.id), ["emptytrash", "places"])
+  it("keeps Recent to selection and view, and the Trash to emptying, the places and typing", () => {
+    assert.deepEqual(Model.folderMenu(Model.RECENT, true, false, true, false, "name", false).map((i) => i.id), ["selectall", "hidden", "places", "typetojump", "sort:name", "sort:modified", "sort:size", "sort:type"])
+    assert.deepEqual(Model.folderMenu(Model.TRASH, true, false, true, false, "name", false).map((i) => i.id), ["emptytrash", "places", "typetojump"])
   })
 
   it("ends with Settings when it is offered, in the Trash too", () => {
-    assert.equal(Model.folderMenu(HOME, false, false, true, "name", false, true).at(-1).id, "settings")
-    assert.deepEqual(Model.folderMenu(Model.TRASH, false, false, true, "name", false, true).map((i) => i.id), ["emptytrash", "places", "settings"])
-    assert.ok(!Model.folderMenu(HOME, false, false, true, "name", false, false).some((i) => i.id === "settings"))
+    assert.equal(Model.folderMenu(HOME, false, false, true, false, "name", false, true).at(-1).id, "settings")
+    assert.deepEqual(Model.folderMenu(Model.TRASH, false, false, true, false, "name", false, true).map((i) => i.id), ["emptytrash", "places", "typetojump", "settings"])
+    assert.ok(!Model.folderMenu(HOME, false, false, true, false, "name", false, false).some((i) => i.id === "settings"))
   })
 })
 

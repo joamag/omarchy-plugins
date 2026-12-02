@@ -46,6 +46,7 @@ var GLYPHS = {
   hiddenHidden: "󰈉",
   placesShown: "",
   placesHidden: "",
+  typeToJump: "󰌌",
   branch: "󰘬"
 }
 // The mark a changed row carries in a repository, by gitKind, as VS Code's
@@ -1388,6 +1389,22 @@ function typeAheadIndex(list, prefix, from) {
   return hit
 }
 
+// Typing to jump, whether a key's text starts a name: a letter, in either
+// case, or a digit; punctuation, a space or a key with no text does not.
+function startsName(text) {
+  var t = String(text || "")
+  return t.length === 1 && ((t >= "0" && t <= "9") || t.toLowerCase() !== t.toUpperCase())
+}
+
+// The letter or digit a key stands for with Alt held, which may leave the
+// key's text out: Qt names those keys by their ASCII capitals and digits.
+// Shift gives the capital; "" for any other key.
+function altChar(key, shift) {
+  if (key >= 0x41 && key <= 0x5a) return String.fromCharCode(shift ? key : key + 32)
+  if (key >= 0x30 && key <= 0x39) return String.fromCharCode(key)
+  return ""
+}
+
 // ---------- Wheel ----------
 
 // Wheel turns into whole rows: a notch (120) is PER rows, and a touchpad's
@@ -1789,8 +1806,24 @@ function tooltip(tabs, active, label) {
   return text
 }
 
-function hints(mode) {
-  return HINTS[mode] || HINTS.browse
+// A key as typing to jump has it: letters and digits type a name, so a
+// shortcut on one (j, E, j/k, 1-9) takes Alt; any other key stays.
+function altKey(key) {
+  return /^([A-Za-z](\/[A-Za-z])*|1-9)$/.test(key) ? "Alt+" + key : key
+}
+
+// The hint line for MODE; typing to jump, the letters take Alt, and f's
+// find is the typing itself.
+function hints(mode, typeToJump) {
+  var list = HINTS[mode] || HINTS.browse
+  if (!typeToJump) return list
+  return list.map(function(h) { return { key: h.key === "f" ? "type" : altKey(h.key), label: h.label } })
+}
+
+// The `?` sheet, its keys as typing to jump has them when it is on.
+function keySheet(typeToJump) {
+  if (!typeToJump) return KEYS
+  return KEYS.map(function(row) { return [row[0] === "f" ? "Type  Alt+f" : row[0].split(" ").map(altKey).join(" "), row[1]] })
 }
 
 // The large preview's hint line, by what it shows.
@@ -1858,11 +1891,13 @@ function itemMenu(entry, count, clipboard, bookmarked) {
 
 // Right click on empty space, and the header's ⋮ button; with SETTINGS,
 // the widget's Settings last, which a dialog on screen leaves out. The
-// places sidebar is shown or hidden from any folder, the Trash included.
-function folderMenu(path, clipboard, showHidden, showPlaces, sortKey, bookmarked, settings) {
+// places sidebar is shown or hidden, and typing to jump ticked on and off,
+// from any folder, the Trash included.
+function folderMenu(path, clipboard, showHidden, showPlaces, typeToJump, sortKey, bookmarked, settings) {
   var tail = settings ? [{ id: "settings", label: "Settings", icon: "󰒓" }] : []
   var places = { id: "places", label: showPlaces ? "Hide places" : "Show places", icon: showPlaces ? GLYPHS.placesHidden : GLYPHS.placesShown }
-  if (path === TRASH) return [{ id: "emptytrash", label: "Empty Trash", icon: "󰆴", danger: true }, places].concat(tail)
+  var typing = { id: "typetojump", label: "Type to jump", icon: GLYPHS.typeToJump, checked: !!typeToJump }
+  if (path === TRASH) return [{ id: "emptytrash", label: "Empty Trash", icon: "󰆴", danger: true }, places, typing].concat(tail)
   var items = []
   if (isArchiveLocation(path)) items.push({ id: "extractall", label: "Extract the archive here", icon: "󰇚", shortcut: "E" })
   if (!isVirtual(path)) {
@@ -1873,6 +1908,7 @@ function folderMenu(path, clipboard, showHidden, showPlaces, sortKey, bookmarked
   items.push({ id: "selectall", label: "Select all", icon: "󰄬", shortcut: "Ctrl+A" })
   items.push({ id: "hidden", label: showHidden ? "Hide hidden files" : "Show hidden files", icon: showHidden ? GLYPHS.hiddenHidden : GLYPHS.hiddenShown, shortcut: "Ctrl+H" })
   items.push(places)
+  items.push(typing)
   for (var i = 0; i < SORT_KEYS.length; i++) items.push({ id: "sort:" + SORT_KEYS[i].key, label: "Sort by " + SORT_KEYS[i].label.toLowerCase() + (sortKey === SORT_KEYS[i].key ? "  ✓" : ""), icon: "󰒺" })
   if (!isVirtual(path)) {
     items.push({ id: "bookmark", label: bookmarked ? "Remove bookmark" : "Bookmark this folder", icon: "󰃀", shortcut: "Ctrl+D" })

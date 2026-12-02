@@ -4,7 +4,7 @@ A file navigator in the Omarchy bar, in the spirit of GNOME Files: a popup under
 
 ## Layout
 
-- **Header**: back, forward, up, a Go to button (in the popup), the path bar, the filter, the List / Grid / Columns switch, the hidden files toggle (the eye: dot files and folders shown or not, remembered across restarts), the preview pane, pop out or dock, and a ⋮ menu (new folder or file, paste, select all, hidden files, places, sort, bookmark, Nautilus, Settings).
+- **Header**: back, forward, up, a Go to button (in the popup), the path bar, the filter, the List / Grid / Columns switch, the hidden files toggle (the eye: dot files and folders shown or not, remembered across restarts), the preview pane, pop out or dock, and a ⋮ menu (new folder or file, paste, select all, hidden files, places, type to jump, sort, bookmark, Nautilus, Settings).
 - **Places** beside the folder, in the popup and the window: the standard folders, the bookmarks shared with Nautilus, drives with their free space and eject or mount, Recent and the Trash. Drag its edge to size it (double click it for the default width). Show places and Hide places in the ⋮ menu show or hide it in both, remembered across restarts; the popup is wider by the sidebar, so the folder keeps its room.
 - **Tabs** under the header, each with its place glyph, its name and its number for the `1`-`9` keys; `+` opens a new one at the same folder.
 - **The folder** as a list (name, type, size, date, sortable by clicking a column), a grid with the pictures themselves for images, the first page of PDFs and thumbnails for videos, audio, documents and fonts, or columns from the root of the path down to the folder on screen, followed by the folder under the cursor or the file's preview. Opening or closing a column slides the strip over quickly, and only that column is added or taken away; folders seen lately show at once while they are read again. Each column keeps the folder it leads through in sight. Drag a column's divider to size every column (double click it to fit the longest names); columns scrolled off to one side come back with Shift+wheel, a sideways swipe, or the ‹ › at that edge. Recent, Trash and search results also say where each item lives.
@@ -29,6 +29,7 @@ Things move the way Hyprland's windows do, on the same easeOutQuint curve and on
 - Ctrl+P jumps to a folder: the other open tabs, the folders opened here (the last 50, remembered across restarts), the folders used lately in any app, the bookmarks, the standard folders and the mounted drives, narrowed as you type by letters in order the way an editor's quick open matches (`dl` finds Downloads). A typed `/` or `~` path is offered last. Enter or a click opens the folder in the tab (a folder open in another tab switches to it), Ctrl+Enter, Ctrl+click or a middle click opens it in a new tab.
 - The wheel scrolls in whole rows with no glide: the system's wheel step per notch (three rows by default), one row of tiles in the grid, one column sideways in the columns view; a touchpad's movement adds up to whole rows. Pressing and dragging never scrolls the list, it moves files.
 - `f`, then the start of a name, finds it the way typing does in Explorer: the cursor goes to the first name after it that starts with those letters, the same letter again goes on to the next, and a small box shows what was typed. It stops a second after the last letter, with Esc, or with Enter, which opens what was found.
+- Type to jump, ticked in the ⋮ menu (remembered across restarts), does without the `f`: a letter or a digit typed over the folder starts finding at once. The keys that are letters or digits then take Alt (Alt+j moves, Alt+l opens, Alt+1 goes to the first tab), while Space, Enter, `/`, `?`, the arrows and the Ctrl keys stay as they are; the hint line, the `?` sheet and the menus show the keys that way while it is on. The large preview, the menus and the cards that ask something keep their plain letters.
 - Copy path in the menu of a file or folder copies the full path of the item, or of every selected one, a line each, to paste into a terminal, an editor or a chat.
 - Click a path segment to go there, or the empty end of the path bar to type a path (`~/Downloads`, `/etc`, `file:///…`, or a name relative to the folder on screen).
 - Type in the filter to narrow the folder on screen as you type; Enter searches every folder below it by name (hidden files too while they are shown), ↓ goes to the results, Esc clears. A search lists the first 200 matches and walks for up to 15 seconds, so a name deep below a big folder is found sooner from a closer one; the status line says when the 200 are reached.
@@ -50,7 +51,7 @@ Zip files and everything else `bsdtar` reads (tar, tar.gz / xz / zst / bz2, 7z, 
 
 ## Keys
 
-The panel keys of the other widgets and the Nautilus shortcuts both work; `?` shows them all.
+The panel keys of the other widgets and the Nautilus shortcuts both work; `?` shows them all. With Type to jump on, the letter and digit keys below take Alt (Alt+j, Alt+E, Alt+1), and typing a name is what `f` does.
 
 | Keys | Does |
 |---|---|
@@ -98,6 +99,7 @@ Inline on the widget entry in `~/.config/omarchy/shell.json`; the widget writes 
 | `showHidden` | `false` | Show dot files |
 | `showPreview` | `false` | Show the preview pane |
 | `showPlaces` | `true` | Show the places sidebar in the popup and the window |
+| `typeToJump` | `false` | Type a name to jump to it, with Alt for the letter keys |
 | `sortKey` | `"name"` | `name`, `modified`, `size` or `type`; folders always come first |
 | `sortDescending` | `false` | Reverse the order |
 | `columnWidth` | `190` | Width of each column in the columns view, 120 to 480, set by dragging a divider |
