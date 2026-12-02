@@ -151,11 +151,22 @@ copy() {
     fail "could not copy: $(last_error)"
 }
 
-# Writes FILE only when it would change; true when it did. A file that
+# Writes FILE only when it would change; true when it did. The text goes to
+# a file of its own next to the one FILE links to, with that one's mode, and
+# takes its place at once, so a write that fails halfway never leaves the
+# user's bindings cut short and a linked file stays linked. A file that
 # cannot be written ends the command with an error.
 write_changed() {
+  local target tmp
   [[ -f $1 && $(cat "$1") == "$2" ]] && return 1
-  { mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" >"$1"; } 2>/dev/null || fail "cannot write $1"
+  mkdir -p "$(dirname "$1")" 2>/dev/null && target=$(readlink -f -- "$1") &&
+    tmp=$(mktemp "$target.XXXXXX" 2>/dev/null) || fail "cannot write $1"
+  if [[ -f $target ]]; then
+    chmod --reference="$target" "$tmp" 2>/dev/null
+  else
+    chmod "$(printf '%o' $((0666 & ~$(umask))))" "$tmp" 2>/dev/null
+  fi
+  { printf '%s\n' "$2" >"$tmp" && mv -f "$tmp" "$target"; } 2>/dev/null || { rm -f "$tmp"; fail "cannot write $1"; }
 }
 
 # FILE without the block between BEGIN and END, nor the blank lines it

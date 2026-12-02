@@ -199,6 +199,8 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       if (!ok) refresh()
+      // A keys update that failed is tried again here, not in a loop.
+      syncKeys()
       if (searchField.text !== "") searchField.text = ""
       else setQuery("")
     }
@@ -223,15 +225,20 @@ Panel {
   Process {
     id: copyProc
     stdout: StdioCollector { id: copyOut; waitForEnd: true }
-    onExited: root.copied(Model.actionError(copyOut.text))
+    onExited: function(exitCode, exitStatus) { root.copied(Model.actionError(copyOut.text, exitCode, exitStatus)) }
   }
 
   Process {
     id: keysProc
     stdout: StdioCollector { id: keysOut; waitForEnd: true }
-    onExited: {
-      var error = Model.actionError(keysOut.text)
-      if (error !== "") root.showToast(error, true)
+    onExited: function(exitCode, exitStatus) {
+      var error = Model.actionError(keysOut.text, exitCode, exitStatus)
+      if (error !== "") {
+        root.showToast(error, true)
+        // Not applied: tried again the next time the popup opens.
+        root.keysApplied = ""
+        return
+      }
       // The setting changed again while this ran.
       root.syncKeys()
     }

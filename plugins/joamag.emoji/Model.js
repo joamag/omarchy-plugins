@@ -332,14 +332,17 @@ function groupName(key) {
 }
 
 // The recently used setting: emojis the index knows, each once, as the
-// index writes them, newest first, at most RECENT_MAX.
+// index writes them, newest first, at most RECENT_MAX. Without an index, the
+// emojis stored, each once, so a copy made while the data is not there
+// keeps the ones it cannot check.
 function parseRecent(value, index) {
   var out = []
-  if (!index || !Array.isArray(value)) return out
+  if (!Array.isArray(value)) return out
   for (var i = 0; i < value.length && out.length < RECENT_MAX; i++) {
-    if (typeof value[i] !== "string" || !has(index.byEmoji, bare(value[i]))) continue
-    var e = index.emojis[index.byEmoji[bare(value[i])]].e
-    if (out.indexOf(e) < 0) out.push(e)
+    if (typeof value[i] !== "string" || value[i] === "") continue
+    if (index && !has(index.byEmoji, bare(value[i]))) continue
+    var e = index ? index.emojis[index.byEmoji[bare(value[i])]].e : value[i]
+    if (!out.some(function(x) { return bare(x) === bare(e) })) out.push(e)
   }
   return out
 }
@@ -482,13 +485,19 @@ function toneTooltip(tone) {
   return "Skin tone: " + (TONE_NAMES[tone] || TONE_NAMES[0]) + ". Click for the next."
 }
 
+// QProcess::CrashExit, the exit status of a run that was killed.
+var CRASH_EXIT = 1
+
 // The copy, keys and toggle actions print "error<TAB>message" on failure
-// and nothing on success.
-function actionError(raw) {
+// and nothing on success; a run that was killed, or ended with a status of
+// its own, failed too, whatever it printed.
+function actionError(raw, exitCode, exitStatus) {
   var lines = String(raw || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
     var parts = lines[i].split("\t")
     if (parts[0] === "error") return parts.slice(1).join(" ") || "emoji.sh failed"
   }
+  if (exitStatus === CRASH_EXIT) return "emoji.sh stopped before it was done"
+  if (typeof exitCode === "number" && exitCode !== 0) return "emoji.sh failed with status " + exitCode
   return ""
 }

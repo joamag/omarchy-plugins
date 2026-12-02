@@ -391,7 +391,14 @@ describe("parseRecent", () => {
     const many = Model.buildIndex(Array.from({ length: 40 }, (_, i) => ({ e: "e" + i, n: "n", g: "0", sg: 0, s: [], t: [], k: [], sk: [] })))
     assert.equal(Model.parseRecent(many.emojis.map((e) => e.e), many).length, Model.RECENT_MAX)
     assert.deepEqual(Model.parseRecent("🚀", index), [])
-    assert.deepEqual(Model.parseRecent(["🚀"], null), [])
+    assert.deepEqual(Model.parseRecent(null, null), [])
+  })
+
+  it("keeps what is stored while there is no index, so a copy then loses none of it", () => {
+    assert.deepEqual(Model.parseRecent(["🚀", 42, "", "🏖️", "🏖", "👽", "🚀"], null), ["🚀", "🏖️", "👽"])
+    // The copy the popup saves on top of it.
+    assert.deepEqual(Model.addRecent(Model.parseRecent(["🚀", "👽"], null), "🎉", Model.RECENT_MAX), ["🎉", "🚀", "👽"])
+    assert.equal(Model.parseRecent(Array.from({ length: 40 }, (_, i) => "e" + i), null).length, Model.RECENT_MAX)
   })
 })
 
@@ -594,6 +601,15 @@ describe("actionError", () => {
     assert.equal(Model.actionError("error\twl-copy is not installed\n"), "wl-copy is not installed")
     assert.equal(Model.actionError("error\n"), "emoji.sh failed")
     assert.equal(Model.actionError(null), "")
+  })
+
+  it("fails a run that was killed or ended with a status of its own, whatever it printed", () => {
+    assert.equal(Model.actionError("", 0, 0), "")
+    assert.equal(Model.actionError("", 0, Model.CRASH_EXIT), "emoji.sh stopped before it was done")
+    assert.equal(Model.actionError("", 1, 0), "emoji.sh failed with status 1")
+    assert.equal(Model.actionError("", 137, 0), "emoji.sh failed with status 137")
+    // The script's own message says more.
+    assert.equal(Model.actionError("error\tcannot write x\n", 1, Model.CRASH_EXIT), "cannot write x")
   })
 })
 
@@ -815,6 +831,13 @@ esac`)
       return spawnSync(lua, ["-e", code], { encoding: "utf8" }).stdout.trim().split("\n")
     }
 
+    // This checkout's emoji.sh as the command names it, quoted for bash the
+    // way %q quotes it, so a checkout path with spaces reads right too; and
+    // that again inside a Lua string.
+    const script = path.join(pluginDir("joamag.emoji"), "emoji.sh")
+    const shellQuoted = spawnSync("bash", ["-c", 'printf %q "$1"', "_", script], { encoding: "utf8" }).stdout
+    const luaQuoted = shellQuoted.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+
     it("adds the block after the user's own lines and has Hyprland read it", (t) => {
       const s = setup(t)
       const mine = '-- my bindings\no.rebind("SUPER + W", "Close", "close-window")\n'
@@ -822,8 +845,7 @@ esac`)
       fs.writeFileSync(s.bindings, mine)
       const result = runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
       assert.equal(result.stdout, "")
-      const command = `${pluginDir("joamag.emoji")}/emoji.sh toggle`
-      assert.equal(fs.readFileSync(s.bindings, "utf8"), mine + "\n" + [BEGIN, `o.rebind("SUPER + CTRL + E", "Emojis", "${command}")`, "-- joamag.emoji: end", ""].join("\n"))
+      assert.equal(fs.readFileSync(s.bindings, "utf8"), mine + "\n" + [BEGIN, `o.rebind("SUPER + CTRL + E", "Emojis", "${luaQuoted} toggle")`, "-- joamag.emoji: end", ""].join("\n"))
       assert.equal(s.reloads(), 1)
     })
 
@@ -836,7 +858,48 @@ esac`)
       fs.mkdirSync(path.dirname(s.bindings), { recursive: true })
       fs.writeFileSync(s.bindings, 'o.rebind("SUPER + W", "Close", "close-window")\n')
       runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
-      assert.deepEqual(rebinds(s.bindings), ["SUPER + W|Close|close-window", `SUPER + CTRL + E|Emojis|${pluginDir("joamag.emoji")}/emoji.sh toggle`])
+      assert.deepEqual(rebinds(s.bindings), ["SUPER + W|Close|close-window", `SUPER + CTRL + E|Emojis|${shellQuoted} toggle`])
+    })
+
+    it("writes through a linked bindings file, keeping the link and the file's mode", (t) => {
+      const s = setup(t)
+      const real = path.join(tmpdir(t), "dotfiles", "bindings.lua")
+      fs.mkdirSync(path.dirname(real), { recursive: true })
+      fs.writeFileSync(real, "-- mine\n", { mode: 0o640 })
+      fs.chmodSync(real, 0o640)
+      fs.mkdirSync(path.dirname(s.bindings), { recursive: true })
+      fs.symlinkSync(real, s.bindings)
+      runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
+      assert.equal(fs.lstatSync(s.bindings).isSymbolicLink(), true)
+      assert.match(fs.readFileSync(real, "utf8"), /^-- mine\n\n-- joamag\.emoji: Super/)
+      assert.equal(fs.statSync(real).mode & 0o777, 0o640)
+      // Nothing left beside it.
+      assert.deepEqual(fs.readdirSync(path.dirname(real)), ["bindings.lua"])
+    })
+
+    it("gives a new bindings file the mode the umask leaves", (t) => {
+      const s = setup(t)
+      runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
+      assert.equal(fs.statSync(s.bindings).mode & 0o777, 0o666 & ~process.umask())
+    })
+
+    it("leaves the bindings as they were when the new ones cannot be written", (t) => {
+      const s = setup(t)
+      const mine = "-- my bindings\n"
+      fs.mkdirSync(path.dirname(s.bindings), { recursive: true })
+      fs.writeFileSync(s.bindings, mine)
+      // The file can be written, its folder cannot: the old way would have
+      // cut it open in place.
+      fs.chmodSync(path.dirname(s.bindings), 0o555)
+      try {
+        const result = runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
+        assert.equal(result.stdout, `error\tcannot write ${s.bindings}\n`)
+        assert.equal(fs.readFileSync(s.bindings, "utf8"), mine)
+        assert.deepEqual(fs.readdirSync(path.dirname(s.bindings)), ["bindings.lua"])
+        assert.equal(s.reloads(), 0)
+      } finally {
+        fs.chmodSync(path.dirname(s.bindings), 0o755)
+      }
     })
 
     it("changes nothing when the block is already there", (t) => {
