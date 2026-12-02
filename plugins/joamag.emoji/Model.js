@@ -449,6 +449,29 @@ function sectionAt(layout, row) {
   return layout.rows[Math.max(0, Math.min(layout.rows.length - 1, row))].key
 }
 
+// Wheel turns into whole rows: a notch (120) is PER rows, and a touchpad's
+// small deltas add up until they make one. Rows toward the top are
+// positive, the way the wheel reports them; what is left waits for the
+// next event.
+function wheelRows(carry, delta, per) {
+  var unit = 120 / Math.max(1, per)
+  var total = (Number(carry) || 0) + (Number(delta) || 0)
+  // || 0 turns the -0 a small upward remainder rounds to into 0.
+  var rows = (total > 0 ? Math.floor(total / unit) : Math.ceil(total / unit)) || 0
+  return { rows: rows, carry: total - rows * unit }
+}
+
+// The row the grid starts at ROWS rows further down (negative goes up) from
+// TOP, the row at its top now, of which HIDDEN of its HEIGHT is scrolled
+// out, more than half counting as passed; inside the grid, so the wheel
+// lands on a row edge, headers and emojis alike, never between rows. -1 for
+// a grid with no rows.
+function steppedRow(layout, top, hidden, height, rows) {
+  if (layout.rows.length === 0) return -1
+  var from = Math.max(0, top) + (height > 0 && hidden * 2 > height ? 1 : 0)
+  return Math.max(0, Math.min(layout.rows.length - 1, from + rows))
+}
+
 // The card's small heading for the emoji at `position`: the top hit of a
 // search, the last copied at the start of the recently used, or the one
 // the cursor or the pointer is on.

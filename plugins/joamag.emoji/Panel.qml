@@ -31,6 +31,8 @@ Panel {
   property int hovered: -1
   // The section at the top of the grid, which the bottom bar marks.
   property string topSection: ""
+  // A touchpad's movement short of a whole row of the grid.
+  property real wheelCarry: 0
   property string toastText: ""
   property bool toastError: false
   // The emoji a copy is running for.
@@ -127,6 +129,18 @@ Panel {
     if (searching) return
     var row = grid.indexAt(Style.space(4), grid.contentY + Style.space(2))
     if (row >= 0) topSection = Model.sectionAt(layout, row)
+  }
+
+  // The wheel moves the grid a row a notch and leaves a row on its top
+  // edge; a row more than half scrolled out counts as passed.
+  function scrollRows(delta) {
+    var step = Model.wheelRows(wheelCarry, delta, 1)
+    wheelCarry = step.carry
+    if (step.rows === 0) return
+    var top = grid.indexAt(Style.space(4), grid.contentY + Style.space(2))
+    var item = top >= 0 ? grid.itemAtIndex(top) : null
+    var row = Model.steppedRow(layout, top, item ? grid.contentY - item.y : 0, item ? item.height : 0, -step.rows)
+    if (row >= 0) grid.positionViewAtIndex(row, ListView.Beginning)
   }
 
   function copyShown() {
@@ -512,6 +526,7 @@ Panel {
             id: grid
             anchors.fill: parent
             clip: true
+            interactive: false
             boundsBehavior: Flickable.StopAtBounds
             model: root.layout.rows
             onContentYChanged: root.followScroll()
@@ -521,6 +536,21 @@ Panel {
               required property int index
               width: grid.width
               row: modelData
+            }
+          }
+
+          // Discrete wheel scrolling: a notch moves the grid one row, a
+          // section's header counting as one, and lands on a row edge, with
+          // no glide; a touchpad's small deltas add up to whole rows. It
+          // lies over the grid and takes only the wheel, so clicks and
+          // hovers reach the emojis. The grid does not flick.
+          MouseArea {
+            anchors.fill: grid
+            acceptedButtons: Qt.NoButton
+            onWheel: function(wheel) {
+              var dy = wheel.angleDelta.y || wheel.pixelDelta.y
+              wheel.accepted = dy !== 0
+              if (dy !== 0) root.scrollRows(dy)
             }
           }
 
