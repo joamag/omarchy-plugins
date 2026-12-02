@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "joamag.emoji",
+  "name": "Emoji",
+  "version": "0.1.0",
+  "author": "João Magalhães",
+  "license": "Apache-2.0",
+  "description": "Emojis from the bar: find one by its name, an alias or a word for the occasion, browse them by category in your skin tone, copy with a click, and keep the last ones copied in the bar.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Emoji",
+    "description": "Search emojis by name, alias or meaning and copy them, the recently used one click away.",
+    "category": "Productivity",
+    "allowMultiple": false,
+    "defaultSection": "right",
+    "defaults": {
+      "barRecents": 3,
+      "skinTone": 0,
+      "superCtrlE": false,
+      "recent": []
+    },
+    "schema": [
+      {
+        "key": "barRecents",
+        "type": "integer",
+        "label": "Recently used emojis in the bar",
+        "min": 0,
+        "max": 5,
+        "step": 1,
+        "defaultValue": 3
+      },
+      {
+        "key": "skinTone",
+        "type": "integer",
+        "label": "Skin tone (0 default, 1 light to 5 dark)",
+        "min": 0,
+        "max": 5,
+        "step": 1,
+        "defaultValue": 0
+      },
+      {
+        "key": "superCtrlE",
+        "type": "boolean",
+        "label": "Super + Ctrl + E opens this widget instead of Omarchy's emoji picker",
+        "defaultValue": false
+      }
+    ]
+  }
+}
