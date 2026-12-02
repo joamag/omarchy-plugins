@@ -127,6 +127,13 @@ describe("buildIndex", () => {
     assert.ok(index.words.includes("pt"))
   })
 
+  it("groups the words by length, each with the letters it holds", () => {
+    assert.deepEqual(index.byLength[3], index.words.filter((w) => w.length === 3))
+    assert.ok(index.byLength[3].includes("bow"))
+    assert.equal(index.masks.bow, Model.letterMask("bow"))
+    assert.equal(Object.values(index.byLength).flat().length, index.words.length)
+  })
+
   it("finds an emoji by its character with or without the variation selector", () => {
     assert.equal(index.byEmoji["🏖"], at["🏖️"])
     assert.equal(Model.has(index.byEmoji, "🏖️"), false)
@@ -186,6 +193,33 @@ describe("editDistance", () => {
   })
 })
 
+describe("letterMask", () => {
+  it("sets a bit per letter held, once however often it comes", () => {
+    assert.equal(Model.letterMask("a"), 1)
+    assert.equal(Model.letterMask("abba"), 3)
+    assert.equal(Model.letterMask("z"), 1 << 25)
+    assert.equal(Model.letterMask("party"), Model.letterMask("tyrap"))
+    assert.equal(Model.letterMask(""), 0)
+  })
+
+  it("lets digits share bits past the letters", () => {
+    assert.equal(Model.letterMask("0"), 1 << 26)
+    assert.equal(Model.letterMask("6"), Model.letterMask("0"))
+    assert.equal(Model.letterMask("5"), 1 << 31)
+    assert.equal(Model.letterMask("100") & ((1 << 26) - 1), 0)
+  })
+})
+
+describe("bitCount", () => {
+  it("counts the bits set, the sign bit too", () => {
+    assert.equal(Model.bitCount(0), 0)
+    assert.equal(Model.bitCount(0b1011), 3)
+    assert.equal(Model.bitCount(Model.letterMask("abcdefghijklmnopqrstuvwxyz")), 26)
+    assert.equal(Model.bitCount(1 << 31), 1)
+    assert.equal(Model.bitCount(-1), 32)
+  })
+})
+
 describe("matchToken", () => {
   it("weighs a whole word by where it was found, the name first", () => {
     const party = Model.matchToken(index, "party")
@@ -214,6 +248,27 @@ describe("matchToken", () => {
     assert.equal(typo[at["🎉"]].word, "birthday")
     assert.equal(typo[at["🎉"]].sc, 60 * 0.5)
     assert.deepEqual(Object.keys(Model.matchToken(index, "bgu")), [])
+  })
+
+  it("scores every close spelling as comparing each word would", () => {
+    // Every word of the index and three typos of each, against a pass over
+    // all the words with the edit count alone: each emoji it reaches is
+    // found, at no lower a score.
+    const tokens = index.words.filter((w) => w.length >= 4).flatMap((w) => [w, w[1] + w[0] + w.slice(2), w.slice(0, -1), w.slice(0, 2) + "z" + w.slice(3)])
+    assert.ok(tokens.length > 100)
+    for (const token of tokens) {
+      const max = token.length >= 8 ? 2 : 1
+      const found = Model.matchToken(index, token)
+      for (const w of index.words) {
+        if (w.length < 4 || w === token || w.indexOf(token) === 0) continue
+        const d = Model.editDistance(token, w, max)
+        if (d > max) continue
+        for (const [i, f] of index.vocab[w]) {
+          assert.ok(Model.has(found, i), `${token} misses ${w}`)
+          assert.ok(found[i].sc >= Model.WEIGHTS[f] * (0.5 - 0.1 * (d - 1)) - 1e-9, `${token} scores ${w} lower`)
+        }
+      }
+    }
   })
 })
 

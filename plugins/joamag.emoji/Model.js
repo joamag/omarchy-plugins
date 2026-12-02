@@ -109,7 +109,8 @@ function tokenize(text) {
 
 // The emojis with every word of their names, aliases, tags and related
 // words mapped to [emoji, field, the text it came from], once per emoji and
-// field; the words sorted, for finding them by their start; each emoji's
+// field; the words sorted, for finding them by their start, and by length
+// with the letters each holds, for finding close spellings; each emoji's
 // position by its bare character; and the positions in each group.
 function buildIndex(emojis) {
   var vocab = Object.create(null)
@@ -125,7 +126,15 @@ function buildIndex(emojis) {
     addWords(vocab, i, "t", e.t)
     addWords(vocab, i, "k", e.k)
   }
-  return { emojis: emojis, vocab: vocab, words: Object.keys(vocab).sort(), byEmoji: byEmoji, byGroup: byGroup }
+  var words = Object.keys(vocab).sort()
+  var byLength = {}
+  var masks = Object.create(null)
+  for (var w = 0; w < words.length; w++) {
+    if (!has(byLength, words[w].length)) byLength[words[w].length] = []
+    byLength[words[w].length].push(words[w])
+    masks[words[w]] = letterMask(words[w])
+  }
+  return { emojis: emojis, vocab: vocab, words: words, byLength: byLength, masks: masks, byEmoji: byEmoji, byGroup: byGroup }
 }
 
 // The fields of one emoji go in one after the other, so a word already
@@ -178,6 +187,23 @@ function editDistance(a, b, max) {
   return prev[b.length]
 }
 
+// The letters a word holds, a bit each; the digits share six bits, which
+// only lets more words through to the edit count.
+function letterMask(word) {
+  var mask = 0
+  for (var i = 0; i < word.length; i++) {
+    var c = word.charCodeAt(i)
+    mask |= 1 << (c >= 97 && c <= 122 ? c - 97 : 26 + c % 6)
+  }
+  return mask
+}
+
+function bitCount(x) {
+  x = x - ((x >>> 1) & 0x55555555)
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333)
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24
+}
+
 // The emojis one typed word finds, each with its best match: { sc, f, word,
 // src, kind }. The whole word, or the word without a plural s, counts most,
 // then words it starts (fewer letters left, more), then words one edit away
@@ -204,11 +230,19 @@ function matchToken(index, token) {
   }
   if (token.length >= 4) {
     var max = token.length >= 8 ? 2 : 1
-    for (var c = 0; c < words.length; c++) {
-      var w = words[c]
-      if (w.length < 4 || w === token || w.indexOf(token) === 0 || Math.abs(w.length - token.length) > max) continue
-      var d = editDistance(token, w, max)
-      if (d <= max) put(w, 0.5 - 0.1 * (d - 1), "close", 0)
+    var mask = letterMask(token)
+    for (var len = Math.max(4, token.length - max); len <= token.length + max; len++) {
+      var bucket = has(index.byLength, len) ? index.byLength[len] : []
+      for (var c = 0; c < bucket.length; c++) {
+        var w = bucket[c]
+        if (w === token || w.indexOf(token) === 0) continue
+        // An edit brings in or takes away one letter at most, so a word
+        // missing more of the token's letters, or holding more letters the
+        // token has not, than the edits allowed is never close.
+        if (bitCount(mask & ~index.masks[w]) > max || bitCount(index.masks[w] & ~mask) > max) continue
+        var d = editDistance(token, w, max)
+        if (d <= max) put(w, 0.5 - 0.1 * (d - 1), "close", 0)
+      }
     }
   }
   return out
