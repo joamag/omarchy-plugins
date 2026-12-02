@@ -3417,7 +3417,8 @@ Panel {
               textFormat: Text.PlainText
               text: {
                 var parts = []
-                if (root.gitShown && root.gitShown.count > 0) parts.push(Model.plural(root.gitShown.count, "change"))
+                var changes = Model.gitChanges(root.gitShown)
+                if (changes !== "") parts.push(changes)
                 if (root.clipboard) parts.push((root.clipboard.mode === "copy" ? "󰆏 " : "󰆐 ") + root.clipboard.paths.length + " in clipboard")
                 if (root.showHidden) parts.push("hidden files shown")
                 if (root.inFolder && isFinite(root.freeSpace.avail)) parts.push(Model.formatSize(root.freeSpace.avail) + " free")

@@ -1679,12 +1679,12 @@ function gitKind(xy) {
 
 // files.sh git: the repository's branch, commit, how far it is from its
 // upstream and top folder (last, as a tab in it would split it), and its
-// changes. marks holds each changed path's
-// gitKind and "changed" for the folders above one, below the top; newDirs
-// the untracked folders git lists whole, each ending in "/". root is ""
-// outside a repository.
+// changes. count is all of them and listed the ones files.sh listed, which
+// may be fewer; marks holds each changed path's gitKind and "changed" for
+// the folders above one, below the top; newDirs the untracked folders git
+// lists whole, each ending in "/". root is "" outside a repository.
 function parseGit(raw) {
-  var out = { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, marks: {}, newDirs: [] }
+  var out = { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, listed: 0, marks: {}, newDirs: [] }
   var changes = []
   var lines = String(raw || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
@@ -1702,6 +1702,7 @@ function parseGit(raw) {
     }
   }
   if (out.root === "") return out
+  out.listed = changes.length
   for (var j = 0; j < changes.length; j++) {
     var path = changes[j].slice(2).join("\t")
     if (path.charAt(path.length - 1) === "/") {
@@ -1791,6 +1792,14 @@ function gitBranch(git) {
   if (git.ahead > 0) text += " ↑" + git.ahead
   if (git.behind > 0) text += " ↓" + git.behind
   return GLYPHS.branch + " " + text
+}
+
+// The status line's count of changes, and how many of them carry a mark
+// when there are more than files.sh lists.
+function gitChanges(git) {
+  if (!git || git.count <= 0) return ""
+  var text = plural(git.count, "change")
+  return git.listed < git.count ? text + ", " + git.listed + " marked" : text
 }
 
 function emptyText(path, query, deep, where) {

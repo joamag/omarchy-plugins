@@ -2005,6 +2005,7 @@ describe("parseGit", () => {
     assert.equal(git.behind, 1)
     // The total counts every change, the listed ones may be fewer.
     assert.equal(git.count, 12)
+    assert.equal(git.listed, 10)
   })
 
   it("marks each change and the folders above it, below the top", () => {
@@ -2045,9 +2046,10 @@ describe("parseGit", () => {
 
   it("is empty outside a repository", () => {
     const none = Model.parseGit("")
-    assert.deepEqual(none, { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, marks: {}, newDirs: [] })
+    assert.deepEqual(none, { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, listed: 0, marks: {}, newDirs: [] })
     // Changes without the repository line are not trusted.
     assert.deepEqual(Model.parseGit(`change\t.M\t${REPO}/a\n`).marks, {})
+    assert.equal(Model.parseGit(`change\t.M\t${REPO}/a\n`).listed, 0)
     assert.equal(Model.parseGit("repo\tmain\tabc\t0\t0\t\n").root, "")
     assert.equal(Model.parseGit(`repo\tmain\t${REPO}\n`).root, "")
     // A detached head and unknown figures.
@@ -2185,6 +2187,23 @@ describe("gitBranch", () => {
   it("is empty outside a repository", () => {
     assert.equal(Model.gitBranch(Model.parseGit("")), "")
     assert.equal(Model.gitBranch(null), "")
+  })
+})
+
+describe("gitChanges", () => {
+  it("counts the changes, and the marked ones when some were not listed", () => {
+    const git = Model.parseGit(GIT)
+    assert.equal(Model.gitChanges(git), "12 changes, 10 marked")
+    assert.equal(Model.gitChanges({ ...git, count: 7, listed: 7 }), "7 changes")
+    assert.equal(Model.gitChanges({ ...git, count: 1, listed: 1 }), "1 change")
+    assert.equal(Model.gitChanges({ ...git, count: 5001, listed: 5000 }), "5001 changes, 5000 marked")
+    assert.equal(Model.gitChanges({ ...git, count: 2, listed: 0 }), "2 changes, 0 marked")
+  })
+
+  it("is empty with no changes or outside a repository", () => {
+    assert.equal(Model.gitChanges({ ...Model.parseGit(GIT), count: 0, listed: 0 }), "")
+    assert.equal(Model.gitChanges(Model.parseGit("")), "")
+    assert.equal(Model.gitChanges(null), "")
   })
 })
 
@@ -2857,6 +2876,7 @@ esac`)
     const out = s.run(["git", dir]).stdout
     assert.equal(out.split("\n").filter((l) => l.startsWith("change\t")).length, 5000)
     assert.ok(out.endsWith("changes\t5001\n"))
+    assert.equal(Model.gitChanges(Model.parseGit(out)), "5001 changes, 5000 marked")
   })
 
   it("names no repository when git is cut short", (t) => {
