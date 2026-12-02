@@ -1,0 +1,613 @@
+[
+ {
+  "label": "handshake",
+  "hexcode": "1F91D",
+  "tags": [
+   "agreement",
+   "deal",
+   "hand",
+   "meeting",
+   "shake"
+  ],
+  "emoji": "🤝",
+  "text": "",
+  "type": 1,
+  "order": 432,
+  "group": 1,
+  "subgroup": 20,
+  "version": 3,
+  "skins": [
+   {
+    "label": "handshake: light skin tone",
+    "hexcode": "1F91D-1F3FB",
+    "emoji": "🤝🏻",
+    "text": "",
+    "type": 1,
+    "order": 433,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": 1
+   },
+   {
+    "label": "handshake: medium-light skin tone",
+    "hexcode": "1F91D-1F3FC",
+    "emoji": "🤝🏼",
+    "text": "",
+    "type": 1,
+    "order": 434,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": 2
+   },
+   {
+    "label": "handshake: medium skin tone",
+    "hexcode": "1F91D-1F3FD",
+    "emoji": "🤝🏽",
+    "text": "",
+    "type": 1,
+    "order": 435,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": 3
+   },
+   {
+    "label": "handshake: medium-dark skin tone",
+    "hexcode": "1F91D-1F3FE",
+    "emoji": "🤝🏾",
+    "text": "",
+    "type": 1,
+    "order": 436,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": 4
+   },
+   {
+    "label": "handshake: dark skin tone",
+    "hexcode": "1F91D-1F3FF",
+    "emoji": "🤝🏿",
+    "text": "",
+    "type": 1,
+    "order": 437,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": 5
+   },
+   {
+    "label": "handshake: light skin tone, medium-light skin tone",
+    "hexcode": "1FAF1-1F3FB-200D-1FAF2-1F3FC",
+    "emoji": "🫱🏻‍🫲🏼",
+    "text": "",
+    "type": 1,
+    "order": 438,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     1,
+     2
+    ]
+   },
+   {
+    "label": "handshake: light skin tone, medium skin tone",
+    "hexcode": "1FAF1-1F3FB-200D-1FAF2-1F3FD",
+    "emoji": "🫱🏻‍🫲🏽",
+    "text": "",
+    "type": 1,
+    "order": 439,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     1,
+     3
+    ]
+   },
+   {
+    "label": "handshake: light skin tone, medium-dark skin tone",
+    "hexcode": "1FAF1-1F3FB-200D-1FAF2-1F3FE",
+    "emoji": "🫱🏻‍🫲🏾",
+    "text": "",
+    "type": 1,
+    "order": 440,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     1,
+     4
+    ]
+   },
+   {
+    "label": "handshake: light skin tone, dark skin tone",
+    "hexcode": "1FAF1-1F3FB-200D-1FAF2-1F3FF",
+    "emoji": "🫱🏻‍🫲🏿",
+    "text": "",
+    "type": 1,
+    "order": 441,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     1,
+     5
+    ]
+   },
+   {
+    "label": "handshake: medium-light skin tone, light skin tone",
+    "hexcode": "1FAF1-1F3FC-200D-1FAF2-1F3FB",
+    "emoji": "🫱🏼‍🫲🏻",
+    "text": "",
+    "type": 1,
+    "order": 442,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     2,
+     1
+    ]
+   },
+   {
+    "label": "handshake: medium-light skin tone, medium skin tone",
+    "hexcode": "1FAF1-1F3FC-200D-1FAF2-1F3FD",
+    "emoji": "🫱🏼‍🫲🏽",
+    "text": "",
+    "type": 1,
+    "order": 443,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     2,
+     3
+    ]
+   },
+   {
+    "label": "handshake: medium-light skin tone, medium-dark skin tone",
+    "hexcode": "1FAF1-1F3FC-200D-1FAF2-1F3FE",
+    "emoji": "🫱🏼‍🫲🏾",
+    "text": "",
+    "type": 1,
+    "order": 444,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     2,
+     4
+    ]
+   },
+   {
+    "label": "handshake: medium-light skin tone, dark skin tone",
+    "hexcode": "1FAF1-1F3FC-200D-1FAF2-1F3FF",
+    "emoji": "🫱🏼‍🫲🏿",
+    "text": "",
+    "type": 1,
+    "order": 445,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     2,
+     5
+    ]
+   },
+   {
+    "label": "handshake: medium skin tone, light skin tone",
+    "hexcode": "1FAF1-1F3FD-200D-1FAF2-1F3FB",
+    "emoji": "🫱🏽‍🫲🏻",
+    "text": "",
+    "type": 1,
+    "order": 446,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     3,
+     1
+    ]
+   },
+   {
+    "label": "handshake: medium skin tone, medium-light skin tone",
+    "hexcode": "1FAF1-1F3FD-200D-1FAF2-1F3FC",
+    "emoji": "🫱🏽‍🫲🏼",
+    "text": "",
+    "type": 1,
+    "order": 447,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     3,
+     2
+    ]
+   },
+   {
+    "label": "handshake: medium skin tone, medium-dark skin tone",
+    "hexcode": "1FAF1-1F3FD-200D-1FAF2-1F3FE",
+    "emoji": "🫱🏽‍🫲🏾",
+    "text": "",
+    "type": 1,
+    "order": 448,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     3,
+     4
+    ]
+   },
+   {
+    "label": "handshake: medium skin tone, dark skin tone",
+    "hexcode": "1FAF1-1F3FD-200D-1FAF2-1F3FF",
+    "emoji": "🫱🏽‍🫲🏿",
+    "text": "",
+    "type": 1,
+    "order": 449,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     3,
+     5
+    ]
+   },
+   {
+    "label": "handshake: medium-dark skin tone, light skin tone",
+    "hexcode": "1FAF1-1F3FE-200D-1FAF2-1F3FB",
+    "emoji": "🫱🏾‍🫲🏻",
+    "text": "",
+    "type": 1,
+    "order": 450,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     4,
+     1
+    ]
+   },
+   {
+    "label": "handshake: medium-dark skin tone, medium-light skin tone",
+    "hexcode": "1FAF1-1F3FE-200D-1FAF2-1F3FC",
+    "emoji": "🫱🏾‍🫲🏼",
+    "text": "",
+    "type": 1,
+    "order": 451,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     4,
+     2
+    ]
+   },
+   {
+    "label": "handshake: medium-dark skin tone, medium skin tone",
+    "hexcode": "1FAF1-1F3FE-200D-1FAF2-1F3FD",
+    "emoji": "🫱🏾‍🫲🏽",
+    "text": "",
+    "type": 1,
+    "order": 452,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     4,
+     3
+    ]
+   },
+   {
+    "label": "handshake: medium-dark skin tone, dark skin tone",
+    "hexcode": "1FAF1-1F3FE-200D-1FAF2-1F3FF",
+    "emoji": "🫱🏾‍🫲🏿",
+    "text": "",
+    "type": 1,
+    "order": 453,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     4,
+     5
+    ]
+   },
+   {
+    "label": "handshake: dark skin tone, light skin tone",
+    "hexcode": "1FAF1-1F3FF-200D-1FAF2-1F3FB",
+    "emoji": "🫱🏿‍🫲🏻",
+    "text": "",
+    "type": 1,
+    "order": 454,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     5,
+     1
+    ]
+   },
+   {
+    "label": "handshake: dark skin tone, medium-light skin tone",
+    "hexcode": "1FAF1-1F3FF-200D-1FAF2-1F3FC",
+    "emoji": "🫱🏿‍🫲🏼",
+    "text": "",
+    "type": 1,
+    "order": 455,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     5,
+     2
+    ]
+   },
+   {
+    "label": "handshake: dark skin tone, medium skin tone",
+    "hexcode": "1FAF1-1F3FF-200D-1FAF2-1F3FD",
+    "emoji": "🫱🏿‍🫲🏽",
+    "text": "",
+    "type": 1,
+    "order": 456,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     5,
+     3
+    ]
+   },
+   {
+    "label": "handshake: dark skin tone, medium-dark skin tone",
+    "hexcode": "1FAF1-1F3FF-200D-1FAF2-1F3FE",
+    "emoji": "🫱🏿‍🫲🏾",
+    "text": "",
+    "type": 1,
+    "order": 457,
+    "group": 1,
+    "subgroup": 20,
+    "version": 14,
+    "tone": [
+     5,
+     4
+    ]
+   }
+  ]
+ },
+ {
+  "label": "Rocket,\tship",
+  "hexcode": "1F680",
+  "tags": [
+   "launch",
+   "space,ship",
+   "line\nbreak"
+  ],
+  "emoji": "🚀",
+  "text": "",
+  "type": 1,
+  "group": 5,
+  "subgroup": 56,
+  "version": 0.6
+ },
+ {
+  "label": "regional indicator A",
+  "hexcode": "1F1E6",
+  "emoji": "🇦",
+  "text": "",
+  "type": 1,
+  "version": 0
+ },
+ {
+  "label": "light skin tone",
+  "hexcode": "1F3FB",
+  "tags": [
+   "1–2",
+   "light",
+   "skin",
+   "tone",
+   "type"
+  ],
+  "emoji": "🏻",
+  "text": "",
+  "type": 1,
+  "order": 3669,
+  "group": 2,
+  "subgroup": 32,
+  "version": 1
+ },
+ {
+  "label": "flag: Portugal",
+  "hexcode": "1F1F5-1F1F9",
+  "tags": [
+   "PT",
+   "flag"
+  ],
+  "emoji": "🇵🇹",
+  "text": "",
+  "type": 1,
+  "order": 5173,
+  "group": 9,
+  "subgroup": 98,
+  "version": 2
+ },
+ {
+  "label": "beach with umbrella",
+  "hexcode": "1F3D6",
+  "tags": [
+   "beach",
+   "umbrella"
+  ],
+  "emoji": "🏖️",
+  "text": "🏖︎",
+  "type": 0,
+  "order": 3998,
+  "group": 5,
+  "subgroup": 50,
+  "version": 0.7
+ },
+ {
+  "label": "hot beverage",
+  "hexcode": "2615",
+  "tags": [
+   "beverage",
+   "cafe",
+   "caffeine",
+   "chai",
+   "coffee",
+   "drink",
+   "hot",
+   "morning",
+   "steaming",
+   "tea"
+  ],
+  "emoji": "☕",
+  "text": "☕︎",
+  "type": 1,
+  "order": 3954,
+  "group": 4,
+  "subgroup": 47,
+  "version": 0.6
+ },
+ {
+  "label": "folded hands",
+  "hexcode": "1F64F",
+  "tags": [
+   "appreciate",
+   "ask",
+   "beg",
+   "blessed",
+   "bow",
+   "cmon",
+   "five",
+   "folded",
+   "gesture",
+   "hand",
+   "high",
+   "please",
+   "pray",
+   "thanks",
+   "thx"
+  ],
+  "emoji": "🙏",
+  "text": "",
+  "type": 1,
+  "order": 458,
+  "group": 1,
+  "subgroup": 20,
+  "version": 0.6,
+  "skins": [
+   {
+    "label": "folded hands: light skin tone",
+    "hexcode": "1F64F-1F3FB",
+    "emoji": "🙏🏻",
+    "text": "",
+    "type": 1,
+    "order": 459,
+    "group": 1,
+    "subgroup": 20,
+    "version": 1,
+    "tone": 1
+   },
+   {
+    "label": "folded hands: medium-light skin tone",
+    "hexcode": "1F64F-1F3FC",
+    "emoji": "🙏🏼",
+    "text": "",
+    "type": 1,
+    "order": 460,
+    "group": 1,
+    "subgroup": 20,
+    "version": 1,
+    "tone": 2
+   },
+   {
+    "label": "folded hands: medium skin tone",
+    "hexcode": "1F64F-1F3FD",
+    "emoji": "🙏🏽",
+    "text": "",
+    "type": 1,
+    "order": 461,
+    "group": 1,
+    "subgroup": 20,
+    "version": 1,
+    "tone": 3
+   },
+   {
+    "label": "folded hands: medium-dark skin tone",
+    "hexcode": "1F64F-1F3FE",
+    "emoji": "🙏🏾",
+    "text": "",
+    "type": 1,
+    "order": 462,
+    "group": 1,
+    "subgroup": 20,
+    "version": 1,
+    "tone": 4
+   },
+   {
+    "label": "folded hands: dark skin tone",
+    "hexcode": "1F64F-1F3FF",
+    "emoji": "🙏🏿",
+    "text": "",
+    "type": 1,
+    "order": 463,
+    "group": 1,
+    "subgroup": 20,
+    "version": 1,
+    "tone": 5
+   }
+  ]
+ },
+ {
+  "label": "party popper",
+  "hexcode": "1F389",
+  "tags": [
+   "awesome",
+   "birthday",
+   "celebrate",
+   "celebration",
+   "excited",
+   "hooray",
+   "party",
+   "popper",
+   "tada",
+   "woohoo"
+  ],
+  "emoji": "🎉",
+  "text": "",
+  "type": 1,
+  "order": 4257,
+  "group": 6,
+  "subgroup": 60,
+  "version": 0.6
+ },
+ {
+  "label": "grinning face",
+  "hexcode": "1F600",
+  "tags": [
+   "cheerful",
+   "cheery",
+   "face",
+   "grin",
+   "grinning",
+   "happy",
+   "laugh",
+   "nice",
+   "smile",
+   "smiling",
+   "teeth"
+  ],
+  "emoji": "😀",
+  "text": "",
+  "type": 1,
+  "order": 1,
+  "group": 0,
+  "subgroup": 0,
+  "version": 1
+ }
+]
