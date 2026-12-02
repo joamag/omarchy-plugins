@@ -7,6 +7,7 @@ Emojis from the Omarchy bar: a smiley that opens a popup to find one by its name
 - Left click on the smiley: open the popup with the search field ready. Typing searches; Enter copies the emoji on the card and closes the popup; Esc clears the search, then closes. Arrow keys move over the grid, and the card follows; Tab switches to the neighbouring panel.
 - Middle click on the smiley: read the emoji data again.
 - An emoji in the grid: the pointer shows it on the card, a click copies it.
+- The wheel over the grid: one row per notch, a section's header counting as one, with no glide; a touchpad's movement adds up to whole rows.
 - The card: the top hit of a search, or the emoji the cursor or the pointer is on. Under its name it says why it matched (`ALIAS`, `TAG`, `RELATED` or `CLOSE TO` a word) and its alias, `:tada:` for 🎉; when the name itself matched, or nothing is typed, it shows the alias and the category instead. A click copies it.
 - Bottom bar: with nothing typed, the categories follow the grid as it scrolls, and a click jumps to one. While searching, each shows how many matches it holds, and a click narrows the matches to that category, again for all of them.
 - The hand at the end of the bottom bar: the next skin tone, for every emoji that has them.
