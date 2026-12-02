@@ -40,10 +40,12 @@ Panel {
   property bool finding: false
   property string findText: ""
 
-  // Places, bookmarks, drives and the trash count from files.sh, and the
-  // free space of the filesystem the folder on screen lives on.
+  // Places, bookmarks, drives and the trash count from files.sh, the free
+  // space of the filesystem the folder on screen lives on, and the git
+  // repository it is in.
   property var placesData: Model.parsePlaces("")
   property var freeSpace: Model.parseFree("")
+  property var git: Model.parseGit("")
 
   // The folder model's rows, and the lists that are not folders on disk.
   property var folderEntries: []
@@ -210,6 +212,9 @@ Panel {
   readonly property bool inTrash: location === Model.TRASH
   readonly property bool inRecent: location === Model.RECENT
   readonly property bool inFolder: !Model.isVirtual(location)
+  // The repository while the folder on screen is inside it, for the status
+  // line and the rows' marks; null anywhere else.
+  readonly property var gitShown: inFolder && Model.isUnder(location, git.root) ? git : null
   // Inside an archive: { archive, inner }, read-only.
   readonly property var archiveAt: Model.splitArchive(location)
   readonly property bool inArchive: archiveAt !== null
@@ -616,6 +621,7 @@ Panel {
       previewTimer.stop()
       previewEntry = cursorEntry
       freeTimer.restart()
+      gitTimer.restart()
     }
   }
 
@@ -634,6 +640,19 @@ Panel {
 
   function refreshPlaces() {
     if (!placesProc.running) placesProc.running = true
+  }
+
+  // A read asked for while one runs goes once that one ends, and what that
+  // one finds is only kept if the folder is still the one on screen.
+  function readGit() {
+    if (!inFolder) return
+    if (gitProc.running) {
+      gitProc.again = true
+      return
+    }
+    gitProc.target = location
+    gitProc.command = [scriptPath, "git", location]
+    gitProc.running = true
   }
 
   // Qt's folder model lists the folder and follows changes on disk; its
@@ -678,6 +697,8 @@ Panel {
       chooserWaiting = ""
       Qt.callLater(root.acceptChooser)
     }
+    // What changed on disk may have changed what git reports.
+    if (!same) gitTimer.restart()
     if (same && listedFolder === location) return
     var refresh = listedFolder === location
     listedFolder = location
@@ -2145,6 +2166,13 @@ Panel {
     return chooser !== null && !entry.dir && !Model.chooserPicks(chooser, chooserFilter, entry)
   }
 
+  // A changed file's name in its mark's colour; a folder only holding
+  // changes keeps COLOR.
+  function markColor(mark, color) {
+    if (mark === "conflict") return Color.urgent
+    return mark === "" || mark === "changed" ? color : Color.accent
+  }
+
   // ---- Keyboard ---------------------------------------------------------
 
   // The panel keys of the other widgets (j/k, h/l, Enter, Esc, g, the hint
@@ -2480,6 +2508,14 @@ Panel {
     }
   }
 
+  // Soon after a folder shows, so the marks follow the rows closely, yet
+  // once for a run of folders gone through quickly.
+  Timer {
+    id: gitTimer
+    interval: 250
+    onTriggered: root.readGit()
+  }
+
   // Finding stops a second after the last letter, or two when none came.
   Timer {
     id: findTimer
@@ -2532,6 +2568,18 @@ Panel {
   Process {
     id: freeProc
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.freeSpace = Model.parseFree(text) }
+  }
+
+  Process {
+    id: gitProc
+    property string target: ""
+    property bool again: false
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: if (gitProc.target === root.location) root.git = Model.parseGit(text) }
+    onExited: {
+      if (!again) return
+      again = false
+      root.readGit()
+    }
   }
 
   Process {
@@ -3293,8 +3341,8 @@ Panel {
             }
           }
 
-          // Count and selection on the left; clipboard, hidden files and
-          // free space on the right.
+          // Count and selection on the left; the branch, the changes, the
+          // clipboard, hidden files and free space on the right.
           Item {
             width: parent.width
             height: Math.max(statusLeft.implicitHeight, statusRight.implicitHeight)
@@ -3302,7 +3350,7 @@ Panel {
             Text {
               id: statusLeft
               anchors.left: parent.left
-              anchors.right: statusRight.left
+              anchors.right: statusGit.left
               anchors.rightMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
@@ -3319,6 +3367,20 @@ Panel {
               elide: Text.ElideRight
             }
 
+            // The branch stands out from the rest of the line.
+            Text {
+              id: statusGit
+              anchors.right: statusRight.left
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(implicitWidth, parent.width / 3)
+              textFormat: Text.PlainText
+              text: Model.gitBranch(root.gitShown)
+              color: Color.accent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideMiddle
+            }
+
             Text {
               id: statusRight
               anchors.right: parent.right
@@ -3326,10 +3388,12 @@ Panel {
               textFormat: Text.PlainText
               text: {
                 var parts = []
+                if (root.gitShown && root.gitShown.count > 0) parts.push(Model.plural(root.gitShown.count, "change"))
                 if (root.clipboard) parts.push((root.clipboard.mode === "copy" ? "󰆏 " : "󰆐 ") + root.clipboard.paths.length + " in clipboard")
                 if (root.showHidden) parts.push("hidden files shown")
                 if (root.inFolder && isFinite(root.freeSpace.avail)) parts.push(Model.formatSize(root.freeSpace.avail) + " free")
-                return parts.join(" · ")
+                var line = parts.join(" · ")
+                return statusGit.text !== "" && line !== "" ? " · " + line : line
               }
               color: root.clipboard ? Color.accent : viewRoot.foreground
               opacity: root.clipboard ? 1 : 0.6
@@ -4286,6 +4350,20 @@ Panel {
     }
   }
 
+  // A changed row's letter, as VS Code's Explorer has them, or the dot of a
+  // folder holding changes; a conflict in the urgent colour.
+  component GitMark: Text {
+    required property string mark
+    visible: mark !== ""
+    horizontalAlignment: Text.AlignHCenter
+    textFormat: Text.PlainText
+    text: Model.GIT_LETTERS[mark] || ""
+    color: mark === "conflict" ? Color.urgent : Color.accent
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    font.bold: true
+  }
+
   component EntryRow: Item {
     id: row
     required property var entry
@@ -4304,6 +4382,7 @@ Panel {
     readonly property bool isCursor: root.cursorIndex === entryIndex
     readonly property bool isCut: root.clipboard !== null && root.clipboard.mode === "cut" && root.clipboard.paths.indexOf(entry.path) >= 0
     readonly property bool renaming: root.renamePath === entry.path
+    readonly property string mark: Model.gitMark(root.gitShown, entry.path)
 
     // The cursor, the hover and the selection on the row itself, so they
     // go wherever the row goes: scrolled, reused for another file, settling
@@ -4347,15 +4426,24 @@ Panel {
             id: rowName
             visible: !row.renaming
             anchors.left: parent.left
-            anchors.right: parent.right
+            anchors.right: rowMark.visible ? rowMark.left : parent.right
+            anchors.rightMargin: rowMark.visible ? Style.space(4) : 0
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: row.entry.name
-            color: row.foreground
+            color: root.markColor(row.mark, row.foreground)
             font.family: root.fontFamily
             font.pixelSize: Style.font.bodySmall
             font.bold: row.entry.dir
             elide: Text.ElideMiddle
+          }
+
+          GitMark {
+            id: rowMark
+            visible: mark !== "" && !row.renaming
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            mark: row.mark
           }
 
           // A text field is the heaviest thing a row could carry; only the
@@ -4557,6 +4645,7 @@ Panel {
         readonly property bool isCursor: root.cursorIndex === index
         readonly property bool isCut: root.clipboard !== null && root.clipboard.mode === "cut" && root.clipboard.paths.indexOf(entry.path) >= 0
         readonly property bool renaming: root.renamePath === entry.path
+        readonly property string mark: Model.gitMark(root.gitShown, entry.path)
         // Pictures and a PDF's first page come from the file; video, audio,
         // documents and fonts from a system thumbnailer, asked for as the
         // tile shows.
@@ -4623,6 +4712,13 @@ Panel {
               font.family: root.fontFamily
               font.pixelSize: Style.font.display
             }
+
+            // In the corner, over a picture too.
+            GitMark {
+              anchors.top: parent.top
+              anchors.right: parent.right
+              mark: tile.mark
+            }
           }
 
           Item {
@@ -4637,7 +4733,7 @@ Panel {
               verticalAlignment: Text.AlignVCenter
               textFormat: Text.PlainText
               text: tile.entry.name
-              color: gridPane.foreground
+              color: root.markColor(tile.mark, gridPane.foreground)
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               elide: Text.ElideMiddle
@@ -4942,6 +5038,7 @@ Panel {
 
               readonly property bool renaming: root.renamePath === entry.path
               readonly property bool isCursor: root.cursorIndex === index
+              readonly property string mark: Model.gitMark(root.gitShown, entry.path)
 
               // Coming and going: settling from where it was, fading in when
               // new, and out on its way out.
@@ -4989,14 +5086,23 @@ Panel {
                     id: cellName
                     visible: !cell.renaming
                     anchors.left: parent.left
-                    anchors.right: parent.right
+                    anchors.right: cellMark.visible ? cellMark.left : parent.right
+                    anchors.rightMargin: cellMark.visible ? Style.space(4) : 0
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: cell.entry.name
-                    color: columnsPane.foreground
+                    color: root.markColor(cell.mark, columnsPane.foreground)
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.bodySmall
                     elide: Text.ElideMiddle
+                  }
+
+                  GitMark {
+                    id: cellMark
+                    visible: mark !== "" && !cell.renaming
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    mark: cell.mark
                   }
 
                   Loader {
@@ -5242,6 +5348,7 @@ Panel {
         height: column.rowHeight
 
         readonly property bool open: entry.path === column.openPath
+        readonly property string mark: Model.gitMark(root.gitShown, entry.path)
 
         CursorSurface {
           anchors.fill: parent
@@ -5268,15 +5375,21 @@ Panel {
           }
 
           Text {
-            width: parent.width - root.iconBox - Style.space(24)
+            width: parent.width - root.iconBox - Style.space(24) - (itemMark.visible ? itemMark.width + parent.spacing : 0)
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: item.entry.name
-            color: column.foreground
+            color: root.markColor(item.mark, column.foreground)
             font.family: root.fontFamily
             font.pixelSize: Style.font.bodySmall
             font.bold: item.open
             elide: Text.ElideMiddle
+          }
+
+          GitMark {
+            id: itemMark
+            anchors.verticalCenter: parent.verticalCenter
+            mark: item.mark
           }
 
           Text {

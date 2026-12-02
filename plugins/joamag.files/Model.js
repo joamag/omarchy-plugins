@@ -43,8 +43,12 @@ var GLYPHS = {
   removable: "󱊞",
   eject: "󰇪",
   hiddenShown: "󰈈",
-  hiddenHidden: "󰈉"
+  hiddenHidden: "󰈉",
+  branch: "󰘬"
 }
+// The mark a changed row carries in a repository, by gitKind, as VS Code's
+// Explorer shows them; a folder holding changes gets a dot.
+var GIT_LETTERS = { modified: "M", added: "A", renamed: "R", untracked: "U", conflict: "C", changed: "●" }
 
 var EXTENSIONS = {
   png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", bmp: "image", svg: "image", avif: "image", heic: "image", tif: "image", tiff: "image", ico: "image",
@@ -1641,6 +1645,73 @@ function parseFree(raw) {
   return { avail: NaN, size: NaN }
 }
 
+// What a git status --porcelain=v2 XY code means for a row: a conflict, a
+// file git does not track yet, one added or renamed (or copied), and any
+// other change. Staged or not looks the same, as in VS Code.
+function gitKind(xy) {
+  var code = String(xy || "")
+  if (code === "") return ""
+  if (code === "??") return "untracked"
+  if (code.indexOf("U") >= 0 || code === "AA" || code === "DD") return "conflict"
+  if (code.indexOf("A") >= 0) return "added"
+  if (code.indexOf("R") >= 0 || code.indexOf("C") >= 0) return "renamed"
+  return "modified"
+}
+
+// files.sh git: the repository's top folder, its branch, commit and how far
+// it is from its upstream, and its changes. marks holds each changed path's
+// gitKind and "changed" for the folders above one, below the top; newDirs
+// the untracked folders git lists whole, each ending in "/". root is ""
+// outside a repository.
+function parseGit(raw) {
+  var out = { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, marks: {}, newDirs: [] }
+  var changes = []
+  var lines = String(raw || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var parts = lines[i].split("\t")
+    if (parts[0] === "repo" && parts.length >= 6 && parts[1] !== "") {
+      out.root = parts[1]
+      out.branch = parts[2]
+      out.commit = parts[3]
+      out.ahead = num(parts[4]) || 0
+      out.behind = num(parts[5]) || 0
+    } else if (parts[0] === "changes") {
+      out.count = num(parts[1]) || 0
+    } else if (parts[0] === "change" && parts.length >= 3 && parts[2] !== "") {
+      changes.push(parts)
+    }
+  }
+  if (out.root === "") return out
+  for (var j = 0; j < changes.length; j++) {
+    var path = changes[j].slice(2).join("\t")
+    if (path.charAt(path.length - 1) === "/") {
+      out.newDirs.push(path)
+      path = path.slice(0, -1)
+    }
+    if (!isUnder(path, out.root) || path === out.root) continue
+    out.marks[path] = gitKind(changes[j][1])
+    // The folders above were marked by an earlier change below them.
+    for (var up = parentPath(path); up !== out.root && up !== ""; up = parentPath(up)) {
+      var mark = ownValue(out.marks, up)
+      if (mark === "changed") break
+      if (mark === undefined) out.marks[up] = "changed"
+    }
+  }
+  return out
+}
+
+// A row's mark in GIT: its own change, "untracked" inside a folder git
+// does not track, "changed" for a folder holding changes, or "".
+function gitMark(git, path) {
+  if (!git || !path) return ""
+  var mark = ownValue(git.marks, path)
+  if (mark !== undefined) return mark
+  for (var i = 0; i < git.newDirs.length; i++) {
+    if (path.indexOf(git.newDirs[i]) === 0) return "untracked"
+  }
+  return ""
+}
+
 // Everything an action prints, line by line: errors, finished transfers and
 // renames, trashed and restored items, created files, mounts, the progress
 // figures of a long copy, and a cancel that kept what it wrote.
@@ -1690,6 +1761,16 @@ function pathLine(entry, location) {
   var inside = splitArchive(path)
   var name = baseName(inside ? (inside.inner !== "" ? inside.inner : inside.archive) : path)
   return { dir: full.slice(0, full.length - name.length), name: name }
+}
+
+// The status line's repository part: the branch, or the commit a detached
+// head is at, and how many commits it is ahead of and behind its upstream.
+function gitBranch(git) {
+  if (!git || git.root === "") return ""
+  var text = git.branch !== "" ? git.branch : "detached" + (git.commit !== "" ? " at " + git.commit : "")
+  if (git.ahead > 0) text += " ↑" + git.ahead
+  if (git.behind > 0) text += " ↓" + git.behind
+  return GLYPHS.branch + " " + text
 }
 
 function emptyText(path, query, deep, where) {

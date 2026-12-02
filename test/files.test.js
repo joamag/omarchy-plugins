@@ -5,7 +5,7 @@ const { describe, it } = require("node:test")
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
 const path = require("node:path")
-const { spawn } = require("node:child_process")
+const { spawn, spawnSync } = require("node:child_process")
 const { loadModel, pluginDir, fixturePath, runScript, runScriptAsync, tmpdir, fakeCommand } = require("./helpers")
 
 const Model = loadModel("joamag.files")
@@ -1908,6 +1908,136 @@ describe("parseFree", () => {
   })
 })
 
+// files.sh git for a repository at ~/repo: a branch two commits ahead of
+// its upstream and one behind, a change staged and one not, a new file, an
+// untracked folder, a rename, a conflict deep down, and lines it never
+// prints.
+const REPO = `${HOME}/repo`
+const GIT = [
+  `change\tM.\t${REPO}/README.md`,
+  `change\t.M\t${REPO}/src/app/main.js`,
+  `change\tA.\t${REPO}/src/app/new.js`,
+  `change\t??\t${REPO}/notes.txt`,
+  `change\t??\t${REPO}/build/`,
+  `change\tR.\t${REPO}/src/util.js`,
+  `change\tUU\t${REPO}/src/app/deep/merge.js`,
+  `change\tMM\t${REPO}/tab\tname.txt`,
+  `change\t.M\t/elsewhere/file.txt`,
+  `change\t.M\t${REPO}`,
+  "change\t.M\t",
+  "change\t.M",
+  `repo\t${REPO}\tmain\tabc1234\t2\t1`,
+  "changes\t12",
+  "noise",
+  "",
+].join("\n")
+
+describe("gitKind", () => {
+  it("names what a status code means for a row", () => {
+    assert.equal(Model.gitKind("??"), "untracked")
+    for (const xy of ["UU", "AU", "UA", "DU", "UD", "AA", "DD"]) assert.equal(Model.gitKind(xy), "conflict", xy)
+    assert.equal(Model.gitKind("A."), "added")
+    assert.equal(Model.gitKind(".A"), "added")
+    assert.equal(Model.gitKind("AM"), "added")
+    assert.equal(Model.gitKind("R."), "renamed")
+    assert.equal(Model.gitKind("RM"), "renamed")
+    assert.equal(Model.gitKind("C."), "renamed")
+    // Staged or not, and a deletion or a type change, are all a change.
+    for (const xy of ["M.", ".M", "MM", "D.", ".D", ".T"]) assert.equal(Model.gitKind(xy), "modified", xy)
+    assert.equal(Model.gitKind(""), "")
+    assert.equal(Model.gitKind(undefined), "")
+  })
+})
+
+describe("parseGit", () => {
+  it("reads the branch, the commit and how far it is from its upstream", () => {
+    const git = Model.parseGit(GIT)
+    assert.equal(git.root, REPO)
+    assert.equal(git.branch, "main")
+    assert.equal(git.commit, "abc1234")
+    assert.equal(git.ahead, 2)
+    assert.equal(git.behind, 1)
+    // The total counts every change, the listed ones may be fewer.
+    assert.equal(git.count, 12)
+  })
+
+  it("marks each change and the folders above it, below the top", () => {
+    const { marks, newDirs } = Model.parseGit(GIT)
+    assert.equal(marks[`${REPO}/README.md`], "modified")
+    assert.equal(marks[`${REPO}/src/app/main.js`], "modified")
+    assert.equal(marks[`${REPO}/src/app/new.js`], "added")
+    assert.equal(marks[`${REPO}/notes.txt`], "untracked")
+    assert.equal(marks[`${REPO}/src/util.js`], "renamed")
+    assert.equal(marks[`${REPO}/src/app/deep/merge.js`], "conflict")
+    assert.equal(marks[`${REPO}/tab\tname.txt`], "modified")
+    // An untracked folder is a row of its own and the start of every path
+    // inside it.
+    assert.equal(marks[`${REPO}/build`], "untracked")
+    assert.deepEqual(newDirs, [`${REPO}/build/`])
+    assert.equal(marks[`${REPO}/src`], "changed")
+    assert.equal(marks[`${REPO}/src/app`], "changed")
+    assert.equal(marks[`${REPO}/src/app/deep`], "changed")
+    // Nothing above the top, nothing outside it, and not the top itself.
+    assert.equal(marks[REPO], undefined)
+    assert.equal(marks[HOME], undefined)
+    assert.equal(marks["/elsewhere/file.txt"], undefined)
+    assert.deepEqual(Object.keys(marks).length, 11)
+  })
+
+  it("keeps a folder's own mark when a change below it comes later", () => {
+    const git = Model.parseGit([`change\t??\t${REPO}/a/`, `change\t.M\t${REPO}/a/b/c.txt`, `repo\t${REPO}\tmain\t\t0\t0`].join("\n"))
+    assert.equal(git.marks[`${REPO}/a`], "untracked")
+    assert.equal(git.marks[`${REPO}/a/b`], "changed")
+  })
+
+  it("is empty outside a repository", () => {
+    const none = Model.parseGit("")
+    assert.deepEqual(none, { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, marks: {}, newDirs: [] })
+    // Changes without the repository line are not trusted.
+    assert.deepEqual(Model.parseGit(`change\t.M\t${REPO}/a\n`).marks, {})
+    assert.equal(Model.parseGit("repo\t\tmain\tabc\t0\t0\n").root, "")
+    assert.equal(Model.parseGit(`repo\t${REPO}\tmain\n`).root, "")
+    // A detached head and unknown figures.
+    const detached = Model.parseGit(`repo\t${REPO}\t\tdef5678\tx\t\nchanges\tmany\n`)
+    assert.deepEqual([detached.branch, detached.commit, detached.ahead, detached.behind, detached.count], ["", "def5678", 0, 0, 0])
+    assert.equal(Model.parseGit(null).root, "")
+  })
+})
+
+describe("gitMark", () => {
+  it("gives each row its own mark", () => {
+    const git = Model.parseGit(GIT)
+    assert.equal(Model.gitMark(git, `${REPO}/README.md`), "modified")
+    assert.equal(Model.gitMark(git, `${REPO}/src`), "changed")
+    assert.equal(Model.gitMark(git, `${REPO}/package.json`), "")
+  })
+
+  it("marks everything inside an untracked folder as untracked", () => {
+    const git = Model.parseGit(GIT)
+    assert.equal(Model.gitMark(git, `${REPO}/build`), "untracked")
+    assert.equal(Model.gitMark(git, `${REPO}/build/out/app.js`), "untracked")
+    // A sibling that only starts with the same name is not inside it.
+    assert.equal(Model.gitMark(git, `${REPO}/builder.js`), "")
+  })
+
+  it("marks nothing without a repository or a path", () => {
+    assert.equal(Model.gitMark(null, `${REPO}/README.md`), "")
+    assert.equal(Model.gitMark(Model.parseGit(GIT), ""), "")
+    assert.equal(Model.gitMark(Model.parseGit(""), `${REPO}/README.md`), "")
+  })
+
+  it("never reads a mark a path inherits from every object", () => {
+    const git = Model.parseGit(`repo\t${REPO}\tmain\t\t0\t0\n`)
+    assert.equal(Model.gitMark(git, "constructor"), "")
+    assert.equal(Model.gitMark(git, "__proto__"), "")
+  })
+
+  it("has a letter for every mark", () => {
+    for (const kind of ["modified", "added", "renamed", "untracked", "conflict", "changed"]) assert.ok(Model.GIT_LETTERS[kind], kind)
+    assert.deepEqual(Object.values(Model.GIT_LETTERS), ["M", "A", "R", "U", "C", "●"])
+  })
+})
+
 describe("parseResult", () => {
   it("collects every kind of line", () => {
     const raw = [
@@ -1986,6 +2116,22 @@ describe("pathLine", () => {
     assert.deepEqual(Model.pathLine(top, Model.archiveLocation(ZIP, "")), { dir: `${ZIP} › `, name: "readme.txt" })
     assert.deepEqual(Model.pathLine(null, Model.archiveLocation(ZIP, "")), { dir: `${HOME}/Downloads/`, name: "docs.zip" })
     assert.deepEqual(Model.pathLine(null, Model.archiveLocation(ZIP, "docs/sub")), { dir: `${ZIP} › docs/`, name: "sub" })
+  })
+})
+
+describe("gitBranch", () => {
+  it("names the branch and how far it is from its upstream", () => {
+    const git = Model.parseGit(GIT)
+    assert.equal(Model.gitBranch(git), "󰘬 main ↑2 ↓1")
+    assert.equal(Model.gitBranch({ ...git, ahead: 0 }), "󰘬 main ↓1")
+    assert.equal(Model.gitBranch({ ...git, ahead: 0, behind: 0 }), "󰘬 main")
+    assert.equal(Model.gitBranch({ ...git, branch: "", ahead: 3, behind: 0 }), "󰘬 detached at abc1234 ↑3")
+    assert.equal(Model.gitBranch({ ...git, branch: "", commit: "" }), "󰘬 detached ↑2 ↓1")
+  })
+
+  it("is empty outside a repository", () => {
+    assert.equal(Model.gitBranch(Model.parseGit("")), "")
+    assert.equal(Model.gitBranch(null), "")
   })
 })
 
@@ -2444,6 +2590,160 @@ esac`)
   it("reports free space for a folder", (t) => {
     const s = setup(t)
     assert.deepEqual(Model.parseFree(s.run(["free", s.home]).stdout), { avail: 30, size: 50 })
+  })
+
+  // Git in the scratch home, so the user's own config (signing, hooks) stays
+  // out of it.
+  function git(s, cwd, ...args) {
+    const r = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", ...args], {
+      cwd, encoding: "utf8", env: { HOME: s.home, PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1" },
+    })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout
+  }
+
+  // A repository with two commits on main, one ahead of the branch it
+  // follows and one behind it.
+  function repo(s) {
+    const dir = path.join(s.home, "repo")
+    write(path.join(dir, "README.md"), "# repo\n")
+    write(path.join(dir, "src", "app", "main.js"), "main\n")
+    write(path.join(dir, "src", "util.js"), "util\n")
+    git(s, s.home, "init", "-q", dir)
+    git(s, dir, "add", ".")
+    git(s, dir, "commit", "-qm", "first")
+    git(s, dir, "checkout", "-qb", "upstream")
+    write(path.join(dir, "later.md"), "later\n")
+    git(s, dir, "add", ".")
+    git(s, dir, "commit", "-qm", "upstream")
+    git(s, dir, "checkout", "-q", "main")
+    write(path.join(dir, "mine.md"), "mine\n")
+    git(s, dir, "add", ".")
+    git(s, dir, "commit", "-qm", "mine")
+    git(s, dir, "branch", "-q", "-u", "upstream")
+    return dir
+  }
+
+  it("reports a repository's branch, commit and changes", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    write(path.join(dir, "README.md"), "# changed\n")
+    write(path.join(dir, "src", "app", "new.js"), "new\n")
+    git(s, dir, "add", "src/app/new.js")
+    git(s, dir, "mv", "src/util.js", "src/tools.js")
+    write(path.join(dir, "notes.txt"), "")
+    write(path.join(dir, "build", "out", "app.js"), "")
+    // Names as they are, spaces, a tab and a backslash in them included.
+    write(path.join(dir, " spaced name .txt"), "")
+    write(path.join(dir, "tab\there\\.txt"), "")
+    const head = git(s, dir, "rev-parse", "--short=7", "HEAD").trim()
+    const out = s.run(["git", path.join(dir, "src", "app")]).stdout
+    assert.ok(out.includes(`repo\t${dir}\tmain\t${head}\t1\t1\n`), out)
+    assert.ok(out.endsWith("changes\t7\n"), out)
+    const parsed = Model.parseGit(out)
+    assert.equal(parsed.root, dir)
+    assert.equal(parsed.count, 7)
+    assert.deepEqual(Object.entries(parsed.marks).sort(), [
+      [`${dir}/ spaced name .txt`, "untracked"],
+      [`${dir}/README.md`, "modified"],
+      [`${dir}/build`, "untracked"],
+      [`${dir}/notes.txt`, "untracked"],
+      [`${dir}/src`, "changed"],
+      [`${dir}/src/app`, "changed"],
+      [`${dir}/src/app/new.js`, "added"],
+      [`${dir}/src/tools.js`, "renamed"],
+      [`${dir}/tab\there\\.txt`, "untracked"],
+    ])
+    assert.equal(Model.gitMark(parsed, `${dir}/build/out/app.js`), "untracked")
+  })
+
+  it("names no branch on a detached head and no commit before the first", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    git(s, dir, "checkout", "-q", "--detach")
+    const head = git(s, dir, "rev-parse", "--short=7", "HEAD").trim()
+    assert.equal(s.run(["git", dir]).stdout, `repo\t${dir}\t\t${head}\t0\t0\nchanges\t0\n`)
+    const fresh = path.join(s.home, "fresh")
+    git(s, s.home, "init", "-q", fresh)
+    write(path.join(fresh, "a.txt"), "")
+    assert.equal(s.run(["git", fresh]).stdout, `change\t??\t${fresh}/a.txt\nrepo\t${fresh}\tmain\t\t0\t0\nchanges\t1\n`)
+  })
+
+  it("leaves out a name holding a line break", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    write(path.join(dir, "two\nlines.txt"), "")
+    write(path.join(dir, "fine.txt"), "")
+    const out = s.run(["git", dir]).stdout
+    assert.deepEqual(out.split("\n").filter((l) => l.startsWith("change\t")), [`change\t??\t${dir}/fine.txt`])
+    assert.ok(out.endsWith("changes\t1\n"), out)
+  })
+
+  it("lists no more than its limit of changes, but counts them all", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    for (let i = 0; i <= 5000; i++) fs.writeFileSync(path.join(dir, `f${i}.txt`), "")
+    const out = s.run(["git", dir]).stdout
+    assert.equal(out.split("\n").filter((l) => l.startsWith("change\t")).length, 5000)
+    assert.ok(out.endsWith("changes\t5001\n"))
+  })
+
+  it("prints nothing outside a repository, and fails for a missing folder", (t) => {
+    const s = setup(t)
+    assert.equal(s.run(["git", s.home]).stdout, "")
+    // Inside the repository's own folder there is no work tree to report.
+    const dir = repo(s)
+    assert.equal(s.run(["git", path.join(dir, ".git")]).stdout, "")
+    assert.equal(s.run(["git", path.join(s.home, "gone")]).stdout, `error\tno folder at ${s.home}/gone\n`)
+    // Without git there is nothing to say.
+    const bare = path.join(s.dir, "bare")
+    fs.mkdirSync(bare)
+    assert.equal(runScript("joamag.files", "files.sh", ["git", dir], { path: bare, env: s.env }).stdout, "")
+  })
+
+  it("never runs the commands a repository's own config names", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    // A clean filter, one whose name -c could not set as it holds "=", the
+    // file system monitor and an index hook, each leaving a mark when run.
+    const ran = path.join(s.dir, "ran")
+    const filter = fakeCommand(s.bin, "filter", `echo "$1" >> "${ran}"; cat`)
+    const monitor = fakeCommand(s.bin, "monitor", `echo monitor >> "${ran}"`)
+    fakeCommand(path.join(dir, ".git", "hooks"), "post-index-change", `echo hook >> "${ran}"`)
+    write(path.join(dir, ".git", "info", "attributes"), "README.md filter=evil\nmine.md filter=a=b\n")
+    git(s, dir, "config", "filter.evil.clean", `${filter} evil`)
+    git(s, dir, "config", "filter.evil.required", "true")
+    git(s, dir, "config", "filter.a=b.clean", `${filter} equals`)
+    git(s, dir, "config", "core.fsmonitor", monitor)
+    git(s, dir, "config", "core.hooksPath", path.join(dir, ".git", "hooks"))
+    // The same size and a new time: git has to read the files again.
+    const racy = () => {
+      const later = new Date(Date.now() + 3600 * 1000 * (1 + Math.random()))
+      for (const name of ["README.md", "mine.md"]) fs.utimesSync(path.join(dir, name), later, later)
+    }
+    racy()
+    // Plain git status runs them all, so the repository is a real threat.
+    git(s, dir, "status", "--porcelain")
+    assert.deepEqual(fs.readFileSync(ran, "utf8").trim().split("\n").sort(), ["equals", "evil", "hook", "monitor"])
+    fs.rmSync(ran)
+    racy()
+    const out = s.run(["git", dir]).stdout
+    assert.ok(!fs.existsSync(ran), fs.existsSync(ran) ? fs.readFileSync(ran, "utf8") : "")
+    // Required, the switched-off filter still lets the status through.
+    assert.ok(out.includes(`repo\t${dir}\tmain\t`), out)
+  })
+
+  it("keeps the user's own filters", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    const ran = path.join(s.dir, "ran")
+    const filter = fakeCommand(s.bin, "filter", `echo "$1" >> "${ran}"; cat`)
+    write(path.join(s.home, ".gitconfig"), `[filter "mine"]\n\tclean = ${filter} mine\n`)
+    write(path.join(dir, ".git", "info", "attributes"), "README.md filter=mine\n")
+    const later = new Date(Date.now() + 3600 * 1000)
+    fs.utimesSync(path.join(dir, "README.md"), later, later)
+    s.run(["git", dir])
+    assert.equal(fs.readFileSync(ran, "utf8"), "mine\n")
   })
 
   it("lists recent files newest first, skipping the ones that are gone", (t) => {
@@ -3728,6 +4028,7 @@ exit 0`)
     assert.equal(s.run(["bogus"]).status, 1)
     assert.equal(s.run([]).status, 1)
     assert.equal(s.run(["free"]).status, 1)
+    assert.equal(s.run(["git"]).status, 1)
     assert.equal(s.run(["reveal"]).status, 1)
     assert.equal(s.run(["default"]).stdout, "error\tdefault takes on or off\n")
     assert.equal(s.run(["chooser", "maybe"]).stdout, "error\tchooser takes on or off\n")
