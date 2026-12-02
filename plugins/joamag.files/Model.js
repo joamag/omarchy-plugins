@@ -1389,19 +1389,15 @@ function typeAheadIndex(list, prefix, from) {
   return hit
 }
 
-// Past Latin-1, the characters that start no name: the blocks of marks,
-// punctuation and symbols, the punctuation that the keyboards of other
-// scripts type, and private glyphs. Qt's engine knows no Unicode classes.
-var NOT_NAME = /[×÷ʰ-ͯ;·՚-՟։־׀׃׆׳״؀-؏؛-؟٪-٭۔।॥฿ -⯿⸀-⹿　-〿・-︰-﹯＀-／：-＠［-｀｛-･￠-￿]/
-
-// Typing to jump, whether a key's text starts a name: a letter, in any
-// script, or a digit; punctuation, a symbol, a space or a key with no text
-// does not.
+// Typing to jump, whether a key's text starts a name: an ASCII letter or
+// digit, or any character past ASCII, which no shortcut takes, one past the
+// BMP too, as Qt's engine has no Unicode classes to tell letters by; ASCII
+// punctuation, a space, an invisible mark, a control, half a character or a
+// key with no text does not.
 function startsName(text) {
   var t = String(text || "")
-  if (t.length !== 1) return false
-  if ((t >= "0" && t <= "9") || t.toLowerCase() !== t.toUpperCase()) return true
-  return t > "¿" && !NOT_NAME.test(t)
+  if (t.length === 2) return /^[\ud800-\udbff][\udc00-\udfff]$/.test(t)
+  return t.length === 1 && (/[0-9A-Za-z]/.test(t) || (t > " " && !/[\s­​-‏‪-‮⁠-⁯\ud800-\udfff]/.test(t)))
 }
 
 // The letter or digit a key stands for with Alt held, which may leave the

@@ -1627,7 +1627,11 @@ describe("startsName", () => {
   })
 
   it("starts a name with a letter of a script without case, or its digit", () => {
-    for (const text of ["文", "ع", "א", "ก", "क", "あ", "カ", "한", "٣", "۷", "३", "７"]) assert.ok(Model.startsName(text), JSON.stringify(text))
+    for (const text of ["文", "ع", "א", "ก", "क", "あ", "カ", "한", "々", "𠀀", "٣", "۷", "३", "７"]) assert.ok(Model.startsName(text), JSON.stringify(text))
+  })
+
+  it("starts a name with any other character past ASCII, which no shortcut takes", () => {
+    for (const text of ["«", "×", "§", "၊", "،", "…", "€", "→", "。", "「", "？", "😀"]) assert.ok(Model.startsName(text), JSON.stringify(text))
   })
 
   it("leaves punctuation, a space and a key with no text to their shortcuts", () => {
@@ -1636,8 +1640,10 @@ describe("startsName", () => {
     assert.ok(!Model.startsName("ab"))
   })
 
-  it("leaves the punctuation and symbols of other scripts to their shortcuts", () => {
-    for (const text of ["«", "×", "÷", "\u0301", "،", "؟", "।", "…", "€", "→", "、", "。", "「", "・", "？", "，", "￥", "\ue000"]) assert.ok(!Model.startsName(text), JSON.stringify(text))
+  it("leaves out spaces, invisible marks and controls past ASCII", () => {
+    for (const text of ["\u0085", "\u00a0", "\u00ad", "\u2003", "\u200c", "\u200f", "\u2028", "\u202e", "\u2060", "\u3000", "\ufeff"]) assert.ok(!Model.startsName(text), JSON.stringify(text))
+    // Two characters, or half of one past the BMP.
+    for (const text of ["文字", "a😀", "\ud83d", "\ude00\ud83d"]) assert.ok(!Model.startsName(text), JSON.stringify(text))
   })
 })
 
