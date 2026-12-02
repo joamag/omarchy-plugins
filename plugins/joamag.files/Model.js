@@ -1800,6 +1800,15 @@ function lookHints(kind) {
   return out
 }
 
+// A hint line as styled text: each key in bold before what it does. The
+// < > of the PDF pages would read as markup, so &, < and > are spelled out.
+function hintLine(hints) {
+  function plain(text) {
+    return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  }
+  return hints.map(function(h) { return "<b>" + plain(h.key) + "</b> " + plain(h.label) }).join("   ")
+}
+
 // Where a menu goes in an area: its corner at the pointer, or its right
 // edge on X for a button at the right end of the header; turned to the
 // other side of the anchor where it would run off the area, and kept inside.

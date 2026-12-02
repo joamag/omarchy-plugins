@@ -2184,6 +2184,24 @@ describe("lookHints", () => {
   })
 })
 
+describe("hintLine", () => {
+  it("puts each key in bold before what it does", () => {
+    assert.equal(Model.hintLine([{ key: "j/k", label: "move" }, { key: "l", label: "open" }]), "<b>j/k</b> move   <b>l</b> open")
+    assert.equal(Model.hintLine([]), "")
+  })
+
+  it("spells out what styled text would read as markup", () => {
+    assert.ok(Model.hintLine(Model.lookHints("pdf")).includes("<b>&lt; &gt;</b> pages"))
+    assert.equal(Model.hintLine([{ key: "a&b", label: "<i>x</i>" }]), "<b>a&amp;b</b> &lt;i&gt;x&lt;/i&gt;")
+  })
+
+  it("leaves every other hint line as it was", () => {
+    for (const mode of Object.keys(Model.HINTS)) {
+      assert.equal(Model.hintLine(Model.hints(mode)), Model.hints(mode).map((h) => "<b>" + h.key + "</b> " + h.label).join("   "))
+    }
+  })
+})
+
 describe("menuPosition", () => {
   it("opens at the pointer where it fits", () => {
     assert.deepEqual(Model.menuPosition(100, 50, 200, 120, 700, 500, false), { x: 100, y: 50 })

@@ -3590,7 +3590,7 @@ Panel {
           Text {
             width: parent.width
             textFormat: Text.StyledText
-            text: Model.hints(root.hintMode).map(function(h) { return "<b>" + h.key + "</b> " + h.label }).join("   ")
+            text: Model.hintLine(Model.hints(root.hintMode))
             color: viewRoot.foreground
             opacity: 0.45
             font.family: root.fontFamily
@@ -7618,7 +7618,7 @@ Panel {
         Text {
           width: parent.width
           textFormat: Text.StyledText
-          text: Model.lookHints(lookLayer.kind).map(function(h) { return "<b>" + h.key + "</b> " + h.label }).join("   ")
+          text: Model.hintLine(Model.lookHints(lookLayer.kind))
           color: lookLayer.foreground
           opacity: 0.45
           font.family: root.fontFamily
