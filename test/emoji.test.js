@@ -545,6 +545,61 @@ describe("sectionAt", () => {
   })
 })
 
+describe("wheelRows", () => {
+  it("turns a notch into the wheel step, up positive", () => {
+    assert.deepEqual(Model.wheelRows(0, 120, 1), { rows: 1, carry: 0 })
+    assert.deepEqual(Model.wheelRows(0, -240, 1), { rows: -2, carry: 0 })
+    assert.deepEqual(Model.wheelRows(0, 120, 3), { rows: 3, carry: 0 })
+  })
+
+  it("adds a touchpad's small deltas up to whole rows", () => {
+    let step = Model.wheelRows(0, -50, 1)
+    assert.deepEqual(step, { rows: 0, carry: -50 })
+    step = Model.wheelRows(step.carry, -80, 1)
+    assert.deepEqual(step, { rows: -1, carry: -10 })
+    // Turning back spends what was carried first.
+    assert.deepEqual(Model.wheelRows(-10, 20, 1), { rows: 0, carry: 10 })
+  })
+
+  it("treats a missing step or delta as nothing", () => {
+    assert.deepEqual(Model.wheelRows(undefined, null, 0), { rows: 0, carry: 0 })
+    assert.deepEqual(Model.wheelRows(0, 120, 0), { rows: 1, carry: 0 })
+  })
+})
+
+describe("steppedRow", () => {
+  // Rows: 0 header, 1 to 2 emojis, 3 header, 4 to 6 emojis.
+  const layout = Model.layoutRows([{ key: "recent", title: "R", items: [1, 2, 3] }, { key: "5", title: "T", items: [4, 5, 6, 7, 8] }], 2)
+
+  it("moves by whole rows from the row on top, headers counting as rows", () => {
+    assert.equal(Model.steppedRow(layout, 0, 0, 24, 1), 1)
+    assert.equal(Model.steppedRow(layout, 2, 0, 46, 1), 3)
+    assert.equal(Model.steppedRow(layout, 4, 0, 46, -2), 2)
+  })
+
+  it("counts a row more than half scrolled out as passed", () => {
+    assert.equal(Model.steppedRow(layout, 1, 40, 46, 1), 3)
+    assert.equal(Model.steppedRow(layout, 1, 40, 46, -1), 1)
+    assert.equal(Model.steppedRow(layout, 1, 23, 46, 1), 2)
+    assert.equal(Model.steppedRow(layout, 1, 23, 46, -1), 0)
+  })
+
+  it("stays inside the grid", () => {
+    assert.equal(Model.steppedRow(layout, 5, 0, 46, 10), 6)
+    assert.equal(Model.steppedRow(layout, 6, 40, 46, 1), 6)
+    assert.equal(Model.steppedRow(layout, 1, 0, 46, -5), 0)
+    assert.equal(Model.steppedRow(layout, -1, 0, 0, 1), 1)
+  })
+
+  it("leaves a row without a height on top as it is", () => {
+    assert.equal(Model.steppedRow(layout, 2, 30, 0, 1), 3)
+  })
+
+  it("has no row for an empty grid", () => {
+    assert.equal(Model.steppedRow(Model.layoutRows([], 2), 0, 0, 0, 1), -1)
+  })
+})
+
 describe("cardLabel", () => {
   it("names the top hit, the last copied and anything else", () => {
     assert.equal(Model.cardLabel(true, 0, "all"), "TOP HIT")
