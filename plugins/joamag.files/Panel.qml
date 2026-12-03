@@ -719,13 +719,18 @@ Panel {
   }
 
   // A refresh of the folder on screen keeps the cursor on its file and the
-  // views scrolled where they were.
+  // views scrolled where they were. An entry asked for lands once they are,
+  // so that they bring it into sight.
   function keepPlace(apply) {
     var path = cursorEntry ? cursorEntry.path : ""
     var before = entries
+    var select = pendingSelect
+    var rename = pendingRename
+    pendingSelect = ""
+    pendingRename = ""
     listingWillChange()
     apply()
-    if (path !== "" && pendingSelect === "") {
+    if (path !== "") {
       var idx = Model.indexOfPath(entries, path)
       if (idx >= 0) {
         if (anchorIndex === cursorIndex) anchorIndex = idx
@@ -734,6 +739,9 @@ Panel {
     }
     settleFrom(before)
     listingChanged()
+    pendingSelect = select
+    pendingRename = rename
+    landPending()
   }
 
   function search() {
@@ -766,24 +774,25 @@ Panel {
     if (deep) searchEntries = searchEntries.concat(Model.parseEntries(lines.join("\n")))
   }
 
-  // The cursor on the entry asked for, once it is listed.
+  // The cursor on the entry asked for, once it is listed, and a new one's
+  // name open to be typed.
   function landPending() {
-    if (pendingSelect === "") return
-    var idx = Model.indexOfPath(entries, pendingSelect)
-    if (idx < 0) return
-    cursorIndex = idx
-    anchorIndex = idx
-    pendingSelect = ""
+    var idx = pendingSelect !== "" ? Model.indexOfPath(entries, pendingSelect) : -1
+    if (idx >= 0) {
+      cursorIndex = idx
+      anchorIndex = idx
+      pendingSelect = ""
+    }
+    if (pendingRename !== "" && Model.indexOfPath(entries, pendingRename) >= 0) {
+      startRename(pendingRename)
+      pendingRename = ""
+    }
   }
 
   // A fresh listing keeps the cursor on the same entry, or lands it on the
   // one asked for; the selection drops what went away.
   onEntriesChanged: {
     landPending()
-    if (pendingRename !== "" && Model.indexOfPath(entries, pendingRename) >= 0) {
-      startRename(pendingRename)
-      pendingRename = ""
-    }
     if (selected.length > 0) selected = Model.keepSelected(selected, entries)
     cursorIndex = Model.clampIndex(cursorIndex, entries.length)
   }
@@ -1637,6 +1646,8 @@ Panel {
       if (r.created.length > 0) {
         pendingSelect = r.created[0]
         pendingRename = r.created[0]
+        // Listed already when the folder was read before this answer came.
+        landPending()
       }
       break
     case "trash":
