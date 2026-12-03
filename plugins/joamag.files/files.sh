@@ -396,7 +396,8 @@ git_status() {
       [[ $path != *$'\n'* ]] || continue
       (( count > GIT_LIMIT )) && continue
       if [[ -z $sub ]]; then
-        printf 'change\t%s\t%s/%s\n' "$xy" "$top" "$path"
+        # A repository at / takes no second slash, as no path has one.
+        printf 'change\t%s\t%s/%s\n' "$xy" "${top%/}" "$path"
       elif [[ $path == "$sub"/* ]]; then
         printf 'change\t%s\t%s/%s\n' "$xy" "$spelled" "${path#"$sub"/}"
       elif [[ $path == */ && $sub/ == "$path"* ]]; then

@@ -2856,6 +2856,23 @@ esac`)
     assert.equal(parsed.marks[`${dir}/a.txt`], "untracked")
   })
 
+  it("reports a repository at the root, with no second slash", (t) => {
+    const s = setup(t)
+    // git as a repository at / answers: a change in a folder and an
+    // untracked folder.
+    fakeCommand(s.bin, "git", [
+      'case " $* " in',
+      '  *" rev-parse "*) echo / ;;',
+      `  *" status "*) printf '%s\\0' '# branch.oid abc1234def' '# branch.head main' '1 .M N... 100644 100644 100644 a b etc/hosts' '? new/' ;;`,
+      "esac",
+    ].join("\n"))
+    const out = s.run(["git", s.home]).stdout
+    assert.equal(out, "change\t.M\t/etc/hosts\nchange\t??\t/new/\nrepo\tmain\tabc1234\t0\t0\t/\nchanges\t2\n")
+    const parsed = Model.parseGit(out)
+    assert.deepEqual(Object.entries(parsed.marks).sort(), [["/etc", "changed"], ["/etc/hosts", "modified"], ["/new", "untracked"]])
+    assert.equal(Model.gitMark(parsed, "/new/a.txt"), "untracked")
+  })
+
   it("spells the top the way a link to the repository does", (t) => {
     const s = setup(t)
     const dir = repo(s)
