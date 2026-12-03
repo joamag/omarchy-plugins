@@ -9,6 +9,15 @@
 #     drive     mount device label size avail removable   mount empty = not mounted
 #     trash     count
 #   files.sh free DIR               free  avail size   for the filesystem holding DIR
+#   files.sh git DIR                the repository holding DIR, nothing outside one:
+#     repo      branch commit ahead behind top   branch empty when detached, commit
+#                                   empty before the first one, top last as it may
+#                                   hold a tab; a link into the repository that DIR
+#                                   was reached through stands for its top
+#     change    XY path             git status --porcelain=v2 codes, path absolute and
+#                                   spelled as DIR is, an untracked folder ends in /
+#     changes   count               all of them, though no more than GIT_LIMIT are listed
+#                                   exits 1 with no repo line when git status is cut short
 #   files.sh recent                 entry lines for the recently used files, newest first
 #   files.sh trashed                entry lines for the items in the trash
 #   files.sh search DIR QUERY [all] entry lines for the names below DIR containing QUERY
@@ -94,6 +103,8 @@ LAUNCHER_FILE=${XDG_DATA_HOME:-$HOME/.local/share}/applications/joamag-files-win
 DATA_DIRS=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
 SEARCH_LIMIT=200
 RECENT_LIMIT=40
+# A repository with more changes than this lists only the first ones.
+GIT_LIMIT=5000
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ERR_FILE="${TMPDIR:-/tmp}/files-widget.$$.err"
 trap 'rm -f "$ERR_FILE"' EXIT
@@ -321,6 +332,88 @@ names() {
   local dir="${1:?folder required}"
   [[ -d $dir ]] || fail "no folder at $dir"
   find "$dir" -mindepth 1 -maxdepth 1 -printf 'name\t%f\n' 2>/dev/null
+}
+
+# What changed in the repository holding DIR. The folder may be anything
+# the user browses, a repository unpacked from a download included, and a
+# repository's own config can name commands git status would run: its file
+# system monitor, and the clean filters it compares racy files through. Those
+# are switched off for the repository's own drivers (the user's own, such as
+# Git LFS, stay), hooks too, and the status takes no lock on the index. The
+# keys go through GIT_CONFIG_KEY_n, since a driver may have = in its name and
+# -c splits there. A huge repository is cut short rather than waited on,
+# and a status git did not finish names no repository and fails, so that
+# some of the changes are not taken for all of them, nor for none.
+git_status() {
+  local dir="${1:?folder required}" top real sub="" spelled scope name i record xy path head="" commit="" ahead=0 behind=0 seen="" whole="" count=0
+  local -a conf=(core.fsmonitor false core.hooksPath /dev/null) vars=()
+  [[ -d $dir ]] || fail "no folder at $dir"
+  command -v git >/dev/null || return 0
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
+  [[ -n $top && $top != *$'\n'* ]] || return 0
+  # A folder reached through a link keeps the path it was reached by, the one
+  # the widget compares with, while git gives paths as they lie on disk. They
+  # are spelled the folder's way from the highest folder that way leads to:
+  # the top, or else the folder sub below it, which then stands for the top.
+  real=$(cd -- "$dir" 2>/dev/null && pwd -P)
+  if [[ $dir == /* && $dir != */ && -n $real && $real != "$dir" && $top != / ]]; then
+    sub=$real spelled=$dir
+    while [[ $sub != "$top" && ${spelled%/*} != "${sub%/*}" && $(cd -- "${spelled%/*}/" 2>/dev/null && pwd -P) == "${sub%/*}" ]]; do
+      sub=${sub%/*} spelled=${spelled%/*}
+    done
+    if [[ $sub == "$top" ]]; then top=$spelled sub=""; else sub=${sub#"$top"/}; fi
+  fi
+  while IFS= read -r -d '' scope && IFS= read -r -d '' name; do
+    [[ $scope == local || $scope == worktree ]] || continue
+    name=${name%.*}
+    conf+=("$name.clean" "" "$name.smudge" "" "$name.process" "" "$name.required" false)
+  done < <(git -C "$dir" config -z --show-scope --name-only --get-regexp '^filter\.' 2>/dev/null)
+  for (( i = 0; i < ${#conf[@]}; i += 2 )); do
+    vars+=("GIT_CONFIG_KEY_$((i / 2))=${conf[i]}" "GIT_CONFIG_VALUE_$((i / 2))=${conf[i + 1]}")
+  done
+  { timeout 5 env GIT_CONFIG_COUNT=$((${#conf[@]} / 2)) "${vars[@]}" \
+      git -C "$dir" --no-optional-locks status --porcelain=v2 --branch -z --ignore-submodules=all 2>/dev/null &&
+      printf '# whole\0'
+  } | {
+    while IFS= read -r -d '' record; do
+      path=""
+      case $record in
+        "# whole") whole=1 ;;
+        "# branch.oid "*) commit=${record#"# branch.oid "}; seen=1 ;;
+        "# branch.head "*) head=${record#"# branch.head "} ;;
+        "# branch.ab "*) read -r ahead behind <<<"${record#"# branch.ab "}" ;;
+        # The path follows a set number of fields; a rename is followed by
+        # the path it had.
+        "1 "*) xy=${record:2:2}; path=${record#* * * * * * * * } ;;
+        "2 "*) xy=${record:2:2}; path=${record#* * * * * * * * * }; read -r -d '' _ ;;
+        "u "*) xy=${record:2:2}; path=${record#* * * * * * * * * * } ;;
+        "? "*) xy="??"; path=${record#? } ;;
+      esac
+      [[ -n $path ]] || continue
+      count=$((count + 1))
+      # The widget reads a line at a time, so a name holding one is counted
+      # but left out of the lines.
+      [[ $path != *$'\n'* ]] || continue
+      (( count > GIT_LIMIT )) && continue
+      if [[ -z $sub ]]; then
+        # A repository at / takes no second slash, as no path has one.
+        printf 'change\t%s\t%s/%s\n' "$xy" "${top%/}" "$path"
+      elif [[ $path == "$sub"/* ]]; then
+        printf 'change\t%s\t%s/%s\n' "$xy" "$spelled" "${path#"$sub"/}"
+      elif [[ $path == */ && $sub/ == "$path"* ]]; then
+        # An untracked folder holding sub holds all that is below it.
+        printf 'change\t%s\t%s/\n' "$xy" "$spelled"
+      else
+        printf 'change\t%s\t%s/%s\n' "$xy" "$top" "$path"
+      fi
+    done
+    [[ -n $seen && -n $whole ]] || return 1
+    [[ $head == "(detached)" ]] && head=""
+    [[ $commit == "(initial)" ]] && commit=""
+    [[ -n $sub ]] && top=$spelled
+    printf 'repo\t%s\t%s\t%d\t%d\t%s\n' "$head" "${commit:0:7}" "${ahead#+}" "${behind#-}" "$top"
+    printf 'changes\t%d\n' "$count"
+  }
 }
 
 desktop_file() {
@@ -1170,6 +1263,9 @@ case "${1:-}" in
     dir=${2:?folder required}
     df -PB1 "$dir" 2>/dev/null | awk 'NR == 2 { printf "free\t%s\t%s\n", $4, $2 }'
     ;;
+  git)
+    git_status "${2:-}"
+    ;;
   recent)
     recent
     ;;
@@ -1306,7 +1402,7 @@ case "${1:-}" in
     esac
     ;;
   *)
-    echo "Usage: files.sh places | free DIR | recent | trashed | search DIR QUERY [all] | names DIR | apps PATH | launch ID PATH... | clipboard-set copy|cut PATH... | clipboard-get | clipboard-clear | thumbnail PATH SIZE | archive-list ARCHIVE | archive-file ARCHIVE MEMBER | extract ARCHIVE DEST STRIP [MEMBER...] | compress DEST PATH... | transfer copy|move SRC TARGET POLICY... | rename PATH NAME | mkdir|touch DIR NAME | trash PATH... | restore NAME... | purge NAME... | delete PATH... | empty-trash | mount DEVICE | eject MOUNTPOINT | bookmark|unbookmark PATH | open [FOLDER] | open-cwd | reveal PATH | default on|off" >&2
+    echo "Usage: files.sh places | free DIR | git DIR | recent | trashed | search DIR QUERY [all] | names DIR | apps PATH | launch ID PATH... | clipboard-set copy|cut PATH... | clipboard-get | clipboard-clear | thumbnail PATH SIZE | archive-list ARCHIVE | archive-file ARCHIVE MEMBER | extract ARCHIVE DEST STRIP [MEMBER...] | compress DEST PATH... | transfer copy|move SRC TARGET POLICY... | rename PATH NAME | mkdir|touch DIR NAME | trash PATH... | restore NAME... | purge NAME... | delete PATH... | empty-trash | mount DEVICE | eject MOUNTPOINT | bookmark|unbookmark PATH | open [FOLDER] | open-cwd | reveal PATH | default on|off" >&2
     exit 1
     ;;
 esac

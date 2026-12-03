@@ -5,7 +5,7 @@ const { describe, it } = require("node:test")
 const assert = require("node:assert/strict")
 const fs = require("node:fs")
 const path = require("node:path")
-const { spawn } = require("node:child_process")
+const { spawn, spawnSync } = require("node:child_process")
 const { loadModel, pluginDir, fixturePath, runScript, runScriptAsync, tmpdir, fakeCommand } = require("./helpers")
 
 const Model = loadModel("joamag.files")
@@ -1203,6 +1203,14 @@ describe("naturalKey", () => {
     assert.ok(Model.naturalKey("file10000000000000000") < Model.naturalKey("file10000000000000001"))
     assert.equal(Model.naturalKey("file00000000000000000007"), Model.naturalKey("file7"))
   })
+
+  it("drops leading zeros, but keeps a lone zero and the zeros within", () => {
+    assert.equal(Model.naturalKey("x0"), "x0000000000000000")
+    assert.equal(Model.naturalKey("x000"), Model.naturalKey("x0"))
+    assert.equal(Model.naturalKey("v100"), "v0000000000000100")
+    assert.equal(Model.naturalKey("v0100"), Model.naturalKey("v100"))
+    assert.equal(Model.naturalKey("a0b00c000"), Model.naturalKey("a0b0c0"))
+  })
 })
 
 describe("normalizeSortKey", () => {
@@ -1610,6 +1618,58 @@ describe("typeAheadIndex", () => {
   })
 })
 
+describe("startsName", () => {
+  it("starts a name with a letter, in either case, or a digit", () => {
+    assert.ok(Model.startsName("a"))
+    assert.ok(Model.startsName("Z"))
+    assert.ok(Model.startsName("7"))
+    assert.ok(Model.startsName("é"))
+  })
+
+  it("starts a name with a letter of a script without case, or its digit", () => {
+    for (const text of ["文", "ع", "א", "ก", "क", "あ", "カ", "한", "々", "𠀀", "٣", "۷", "३", "７"]) assert.ok(Model.startsName(text), JSON.stringify(text))
+  })
+
+  it("starts a name with any other character past ASCII, which no shortcut takes", () => {
+    for (const text of ["«", "×", "§", "၊", "،", "…", "€", "→", "。", "「", "？", "😀"]) assert.ok(Model.startsName(text), JSON.stringify(text))
+  })
+
+  it("leaves punctuation, a space and a key with no text to their shortcuts", () => {
+    for (const text of ["/", "?", ".", "<", "[", "-", " ", "\t", "\u007f", "", null, undefined]) assert.ok(!Model.startsName(text), JSON.stringify(text))
+    // A dead key or an input method can send more than one character.
+    assert.ok(!Model.startsName("ab"))
+  })
+
+  it("leaves out spaces, invisible marks and controls past ASCII", () => {
+    for (const text of ["\u0085", "\u00a0", "\u00ad", "\u2003", "\u200c", "\u200f", "\u2028", "\u202e", "\u2060", "\u3000", "\ufeff"]) assert.ok(!Model.startsName(text), JSON.stringify(text))
+    // Two characters, or half of one past the BMP.
+    for (const text of ["文字", "a😀", "\ud83d", "\ude00\ud83d"]) assert.ok(!Model.startsName(text), JSON.stringify(text))
+  })
+})
+
+describe("altChar", () => {
+  it("names a letter key by its small letter, the capital with Shift", () => {
+    // Qt.Key_J and Qt.Key_E, the ASCII capitals.
+    assert.equal(Model.altChar(0x4a, false), "j")
+    assert.equal(Model.altChar(0x4a, true), "J")
+    assert.equal(Model.altChar(0x45, true), "E")
+    assert.equal(Model.altChar(0x41, false), "a")
+    assert.equal(Model.altChar(0x5a, false), "z")
+  })
+
+  it("names a digit key by its digit, Shift or not", () => {
+    assert.equal(Model.altChar(0x31, false), "1")
+    assert.equal(Model.altChar(0x39, true), "9")
+    assert.equal(Model.altChar(0x30, false), "0")
+  })
+
+  it("names no other key", () => {
+    // Qt.Key_Space, Qt.Key_Slash, Qt.Key_Up, and the codes either side of
+    // the letters and the digits.
+    for (const key of [0x20, 0x2f, 0x01000013, 0x40, 0x5b, 0x3a, 0x61, 0, -1]) assert.equal(Model.altChar(key, false), "", key.toString(16))
+  })
+})
+
 describe("wheelRows", () => {
   it("turns a notch into the wheel step, up positive", () => {
     assert.deepEqual(Model.wheelRows(0, 120, 3), { rows: 3, carry: 0 })
@@ -1908,6 +1968,147 @@ describe("parseFree", () => {
   })
 })
 
+// files.sh git for a repository at ~/repo: a branch two commits ahead of
+// its upstream and one behind, a change staged and one not, a new file, an
+// untracked folder, a rename, a conflict deep down, and lines it never
+// prints.
+const REPO = `${HOME}/repo`
+const GIT = [
+  `change\tM.\t${REPO}/README.md`,
+  `change\t.M\t${REPO}/src/app/main.js`,
+  `change\tA.\t${REPO}/src/app/new.js`,
+  `change\t??\t${REPO}/notes.txt`,
+  `change\t??\t${REPO}/build/`,
+  `change\tR.\t${REPO}/src/util.js`,
+  `change\tUU\t${REPO}/src/app/deep/merge.js`,
+  `change\tMM\t${REPO}/tab\tname.txt`,
+  `change\t.M\t/elsewhere/file.txt`,
+  `change\t.M\t${REPO}`,
+  "change\t.M\t",
+  "change\t.M",
+  `repo\tmain\tabc1234\t2\t1\t${REPO}`,
+  "changes\t12",
+  "noise",
+  "",
+].join("\n")
+
+describe("gitKind", () => {
+  it("names what a status code means for a row", () => {
+    assert.equal(Model.gitKind("??"), "untracked")
+    for (const xy of ["UU", "AU", "UA", "DU", "UD", "AA", "DD"]) assert.equal(Model.gitKind(xy), "conflict", xy)
+    assert.equal(Model.gitKind("A."), "added")
+    assert.equal(Model.gitKind(".A"), "added")
+    assert.equal(Model.gitKind("AM"), "added")
+    assert.equal(Model.gitKind("R."), "renamed")
+    assert.equal(Model.gitKind("RM"), "renamed")
+    assert.equal(Model.gitKind("C."), "renamed")
+    // Staged or not, and a deletion or a type change, are all a change.
+    for (const xy of ["M.", ".M", "MM", "D.", ".D", ".T"]) assert.equal(Model.gitKind(xy), "modified", xy)
+    assert.equal(Model.gitKind(""), "")
+    assert.equal(Model.gitKind(undefined), "")
+  })
+})
+
+describe("parseGit", () => {
+  it("reads the branch, the commit and how far it is from its upstream", () => {
+    const git = Model.parseGit(GIT)
+    assert.equal(git.root, REPO)
+    assert.equal(git.branch, "main")
+    assert.equal(git.commit, "abc1234")
+    assert.equal(git.ahead, 2)
+    assert.equal(git.behind, 1)
+    // The total counts every change, the listed ones may be fewer, and the
+    // ones marking a row fewer still: not one outside the top, nor the top.
+    assert.equal(git.count, 12)
+    assert.equal(git.listed, 10)
+    assert.equal(git.marked, 8)
+  })
+
+  it("marks each change and the folders above it, below the top", () => {
+    const { marks, newDirs } = Model.parseGit(GIT)
+    assert.equal(marks[`${REPO}/README.md`], "modified")
+    assert.equal(marks[`${REPO}/src/app/main.js`], "modified")
+    assert.equal(marks[`${REPO}/src/app/new.js`], "added")
+    assert.equal(marks[`${REPO}/notes.txt`], "untracked")
+    assert.equal(marks[`${REPO}/src/util.js`], "renamed")
+    assert.equal(marks[`${REPO}/src/app/deep/merge.js`], "conflict")
+    assert.equal(marks[`${REPO}/tab\tname.txt`], "modified")
+    // An untracked folder is a row of its own and the start of every path
+    // inside it.
+    assert.equal(marks[`${REPO}/build`], "untracked")
+    assert.deepEqual(newDirs, [`${REPO}/build/`])
+    assert.equal(marks[`${REPO}/src`], "changed")
+    assert.equal(marks[`${REPO}/src/app`], "changed")
+    assert.equal(marks[`${REPO}/src/app/deep`], "changed")
+    // Nothing above the top, nothing outside it, and not the top itself.
+    assert.equal(marks[REPO], undefined)
+    assert.equal(marks[HOME], undefined)
+    assert.equal(marks["/elsewhere/file.txt"], undefined)
+    assert.deepEqual(Object.keys(marks).length, 11)
+  })
+
+  it("keeps a folder's own mark when a change below it comes later", () => {
+    const git = Model.parseGit([`change\t??\t${REPO}/a/`, `change\t.M\t${REPO}/a/b/c.txt`, `repo\tmain\t\t0\t0\t${REPO}`].join("\n"))
+    assert.equal(git.marks[`${REPO}/a`], "untracked")
+    assert.equal(git.marks[`${REPO}/a/b`], "changed")
+  })
+
+  it("keeps a top folder holding a tab", () => {
+    const top = `${HOME}/a\tb`
+    const git = Model.parseGit([`change\t.M\t${top}/c.txt`, `repo\tmain\tabc1234\t0\t0\t${top}`, "changes\t1"].join("\n"))
+    assert.deepEqual([git.root, git.branch, git.commit, git.count], [top, "main", "abc1234", 1])
+    assert.equal(git.marks[`${top}/c.txt`], "modified")
+  })
+
+  it("is empty outside a repository", () => {
+    const none = Model.parseGit("")
+    assert.deepEqual(none, { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, listed: 0, marked: 0, marks: {}, newDirs: [] })
+    // Changes without the repository line are not trusted.
+    assert.deepEqual(Model.parseGit(`change\t.M\t${REPO}/a\n`).marks, {})
+    assert.equal(Model.parseGit(`change\t.M\t${REPO}/a\n`).listed, 0)
+    assert.equal(Model.parseGit("repo\tmain\tabc\t0\t0\t\n").root, "")
+    assert.equal(Model.parseGit(`repo\tmain\t${REPO}\n`).root, "")
+    // A detached head and unknown figures.
+    const detached = Model.parseGit(`repo\t\tdef5678\tx\t\t${REPO}\nchanges\tmany\n`)
+    assert.deepEqual([detached.branch, detached.commit, detached.ahead, detached.behind, detached.count], ["", "def5678", 0, 0, 0])
+    assert.equal(Model.parseGit(null).root, "")
+  })
+})
+
+describe("gitMark", () => {
+  it("gives each row its own mark", () => {
+    const git = Model.parseGit(GIT)
+    assert.equal(Model.gitMark(git, `${REPO}/README.md`), "modified")
+    assert.equal(Model.gitMark(git, `${REPO}/src`), "changed")
+    assert.equal(Model.gitMark(git, `${REPO}/package.json`), "")
+  })
+
+  it("marks everything inside an untracked folder as untracked", () => {
+    const git = Model.parseGit(GIT)
+    assert.equal(Model.gitMark(git, `${REPO}/build`), "untracked")
+    assert.equal(Model.gitMark(git, `${REPO}/build/out/app.js`), "untracked")
+    // A sibling that only starts with the same name is not inside it.
+    assert.equal(Model.gitMark(git, `${REPO}/builder.js`), "")
+  })
+
+  it("marks nothing without a repository or a path", () => {
+    assert.equal(Model.gitMark(null, `${REPO}/README.md`), "")
+    assert.equal(Model.gitMark(Model.parseGit(GIT), ""), "")
+    assert.equal(Model.gitMark(Model.parseGit(""), `${REPO}/README.md`), "")
+  })
+
+  it("never reads a mark a path inherits from every object", () => {
+    const git = Model.parseGit(`repo\tmain\t\t0\t0\t${REPO}\n`)
+    assert.equal(Model.gitMark(git, "constructor"), "")
+    assert.equal(Model.gitMark(git, "__proto__"), "")
+  })
+
+  it("has a letter for every mark", () => {
+    for (const kind of ["modified", "added", "renamed", "untracked", "conflict", "changed"]) assert.ok(Model.GIT_LETTERS[kind], kind)
+    assert.deepEqual(Object.values(Model.GIT_LETTERS), ["M", "A", "R", "U", "C", "●"])
+  })
+})
+
 describe("parseResult", () => {
   it("collects every kind of line", () => {
     const raw = [
@@ -1950,6 +2151,82 @@ describe("statusText", () => {
   })
 })
 
+describe("pathLine", () => {
+  it("splits the item under the cursor into its folder and its name", () => {
+    assert.deepEqual(Model.pathLine(LISTING[2], `${HOME}/Downloads`), { dir: `${HOME}/Downloads/`, name: "file10.txt" })
+    // A search below the folder lists items deeper down, shown where they are.
+    const deep = Model.makeEntry({ path: `${HOME}/Downloads/a/b/notes.md` })
+    assert.deepEqual(Model.pathLine(deep, `${HOME}/Downloads`), { dir: `${HOME}/Downloads/a/b/`, name: "notes.md" })
+    assert.deepEqual(Model.pathLine(Model.makeEntry({ path: "/etc" }), "/"), { dir: "/", name: "etc" })
+  })
+
+  it("shows the folder on screen when nothing is under the cursor", () => {
+    assert.deepEqual(Model.pathLine(null, `${HOME}/Downloads`), { dir: `${HOME}/`, name: "Downloads" })
+    assert.deepEqual(Model.pathLine(Model.makeEntry({ path: "" }), HOME), { dir: "/home/", name: "joamag" })
+    assert.deepEqual(Model.pathLine(null, "/"), { dir: "", name: "/" })
+    // Recent and the Trash are not folders with a path.
+    assert.deepEqual(Model.pathLine(null, Model.RECENT), { dir: "", name: "" })
+    assert.deepEqual(Model.pathLine(null, Model.TRASH), { dir: "", name: "" })
+    assert.deepEqual(Model.pathLine(null, ""), { dir: "", name: "" })
+    assert.deepEqual(Model.pathLine(undefined, undefined), { dir: "", name: "" })
+  })
+
+  it("shows a trashed item where it came from", () => {
+    const trashed = Model.parseEntries(`entry\tf\t3\t2026-11-24T10:00:00\t${HOME}/.local/share/Trash/files/a.txt.2\t${HOME}/Documents/a.txt\ta.txt.2\n`)[0]
+    assert.deepEqual(Model.pathLine(trashed, Model.TRASH), { dir: `${HOME}/Documents/`, name: "a.txt" })
+    // A recent file is where it is.
+    const recent = Model.parseEntries(`entry\tf\t3\t2026-11-24T10:00:00\t${HOME}/b.txt\n`)[0]
+    assert.deepEqual(Model.pathLine(recent, Model.RECENT), { dir: `${HOME}/`, name: "b.txt" })
+  })
+
+  it("leads with the archive inside one", () => {
+    const inner = Model.archiveEntries(members, ZIP, "docs")
+    const file = inner.find((e) => e.name === "a b.txt")
+    assert.deepEqual(Model.pathLine(file, Model.archiveLocation(ZIP, "docs")), { dir: `${ZIP} › docs/`, name: "a b.txt" })
+    const top = Model.archiveEntries(members, ZIP, "").find((e) => e.name === "readme.txt")
+    assert.deepEqual(Model.pathLine(top, Model.archiveLocation(ZIP, "")), { dir: `${ZIP} › `, name: "readme.txt" })
+    assert.deepEqual(Model.pathLine(null, Model.archiveLocation(ZIP, "")), { dir: `${HOME}/Downloads/`, name: "docs.zip" })
+    assert.deepEqual(Model.pathLine(null, Model.archiveLocation(ZIP, "docs/sub")), { dir: `${ZIP} › docs/`, name: "sub" })
+  })
+})
+
+describe("gitBranch", () => {
+  it("names the branch and how far it is from its upstream", () => {
+    const git = Model.parseGit(GIT)
+    assert.equal(Model.gitBranch(git), "󰘬 main ↑2 ↓1")
+    assert.equal(Model.gitBranch({ ...git, ahead: 0 }), "󰘬 main ↓1")
+    assert.equal(Model.gitBranch({ ...git, ahead: 0, behind: 0 }), "󰘬 main")
+    assert.equal(Model.gitBranch({ ...git, branch: "", ahead: 3, behind: 0 }), "󰘬 detached at abc1234 ↑3")
+    assert.equal(Model.gitBranch({ ...git, branch: "", commit: "" }), "󰘬 detached ↑2 ↓1")
+  })
+
+  it("is empty outside a repository", () => {
+    assert.equal(Model.gitBranch(Model.parseGit("")), "")
+    assert.equal(Model.gitBranch(null), "")
+  })
+})
+
+describe("gitChanges", () => {
+  it("counts the changes, and the marked ones when some were not listed", () => {
+    const git = Model.parseGit(GIT)
+    assert.equal(Model.gitChanges(git), "12 changes, 8 marked")
+    assert.equal(Model.gitChanges({ ...git, count: 7, listed: 7, marked: 7 }), "7 changes")
+    assert.equal(Model.gitChanges({ ...git, count: 1, listed: 1, marked: 1 }), "1 change")
+    assert.equal(Model.gitChanges({ ...git, count: 5001, listed: 5000, marked: 5000 }), "5001 changes, 5000 marked")
+    assert.equal(Model.gitChanges({ ...git, count: 2, listed: 0, marked: 0 }), "2 changes, 0 marked")
+    // Through a link, the listed changes outside its top mark no row; all
+    // listed, the figure stays out.
+    assert.equal(Model.gitChanges({ ...git, count: 5001, listed: 5000, marked: 120 }), "5001 changes, 120 marked")
+    assert.equal(Model.gitChanges({ ...git, count: 7, listed: 7, marked: 2 }), "7 changes")
+  })
+
+  it("is empty with no changes or outside a repository", () => {
+    assert.equal(Model.gitChanges({ ...Model.parseGit(GIT), count: 0, listed: 0 }), "")
+    assert.equal(Model.gitChanges(Model.parseGit("")), "")
+    assert.equal(Model.gitChanges(null), "")
+  })
+})
+
 describe("emptyText", () => {
   it("explains why nothing is listed", () => {
     assert.equal(Model.emptyText("/x", "iso", false, "~"), "Nothing named “iso” here")
@@ -1968,6 +2245,19 @@ describe("tooltip", () => {
   })
 })
 
+describe("altKey", () => {
+  it("puts Alt before a letter, a pair of letters and the tab digits", () => {
+    assert.equal(Model.altKey("j"), "Alt+j")
+    assert.equal(Model.altKey("E"), "Alt+E")
+    assert.equal(Model.altKey("j/k"), "Alt+j/k")
+    assert.equal(Model.altKey("1-9"), "Alt+1-9")
+  })
+
+  it("leaves a key that types no name as it is", () => {
+    for (const key of ["Ctrl+A", "Ctrl+H", "Space", "Enter", "Esc", "Tab", "?", "/", ".", "< >", "[ ]", "Shift+↓", "Alt+←", "2", "click", ""]) assert.equal(Model.altKey(key), key)
+  })
+})
+
 describe("hints", () => {
   it("picks the hint line for the mode", () => {
     assert.equal(Model.hints("rename"), Model.HINTS.rename)
@@ -1979,6 +2269,43 @@ describe("hints", () => {
     assert.equal(Model.hints("chooser")[2].key, "Ctrl+S")
     assert.equal(Model.hints("whatever"), Model.HINTS.browse)
   })
+
+  it("gives the letters Alt while typing jumps, and f's find to the typing", () => {
+    const keys = (mode) => Model.hints(mode, true).map((h) => h.key)
+    assert.deepEqual(keys("browse"), ["Alt+j/k", "Alt+l", "Alt+h", "Space", "Alt+y", "Alt+x", "Alt+p", "Alt+r", "Alt+a", "Alt+d", "Alt+o", "/", "type", "Alt+g", "Alt+w", "?"])
+    assert.deepEqual(Model.hints("browse", true).map((h) => h.label), Model.HINTS.browse.map((h) => h.label))
+    assert.deepEqual(keys("archive"), ["Alt+j/k", "Alt+l", "Alt+h", "Space", "Alt+y", "Alt+E", "Alt+g", "?"])
+    assert.deepEqual(keys("trash"), ["Alt+j/k", "Enter", "Space", "Delete", "Alt+g", "?"])
+    // A field or a card has the keys: nothing changes there.
+    for (const mode of ["find", "filter", "rename", "prompt", "path", "jump", "chooser"]) assert.deepEqual(Model.hints(mode, true), Model.HINTS[mode], mode)
+    // The table itself stays as it was.
+    assert.equal(Model.HINTS.browse[0].key, "j/k")
+    assert.equal(Model.hints("browse", false), Model.HINTS.browse)
+  })
+})
+
+describe("keySheet", () => {
+  it("lists the keys as they are when typing does not jump", () => {
+    assert.equal(Model.keySheet(false), Model.KEYS)
+    assert.equal(Model.keySheet(undefined), Model.KEYS)
+  })
+
+  it("gives every letter shortcut Alt while typing jumps, and keeps the rest", () => {
+    const sheet = Model.keySheet(true)
+    const row = (what) => sheet.find((r) => r[1] === what)[0]
+    assert.equal(sheet.length, Model.KEYS.length)
+    assert.deepEqual(sheet.map((r) => r[1]), Model.KEYS.map((r) => r[1]))
+    assert.equal(row("Move"), "Alt+j Alt+k  ↓ ↑")
+    assert.equal(row("Extend the selection"), "Alt+J Alt+K  Shift+↓ ↑")
+    assert.equal(row("Up a folder"), "Alt+h  Backspace  Alt+↑")
+    assert.equal(row("Find a name by typing its start"), "Type  Alt+f")
+    assert.equal(row("Go to a tab"), "Alt+1-9")
+    assert.equal(row("List, grid, columns"), "Alt+v  Ctrl+1 2 3")
+    assert.equal(row("Extract the archive here"), "Alt+E")
+    // The large preview and the keys with no letter keep theirs.
+    for (const what of ["Play or pause", "Back, forward", "Select all", "Folder in a new tab", "Previous, next tab", "Hidden files", "Clear, then close", "Next widget"]) assert.equal(row(what), Model.KEYS.find((r) => r[1] === what)[0], what)
+    assert.equal(Model.KEYS[0][0], "j k  ↓ ↑")
+  })
 })
 
 describe("lookHints", () => {
@@ -1988,6 +2315,24 @@ describe("lookHints", () => {
     assert.deepEqual(keys("pdf"), ["j/k", "Space Esc", "Enter", "< >", "o"])
     assert.deepEqual(keys("audio"), ["j/k", "Space Esc", "Enter", "p", "o"])
     assert.deepEqual(keys("dir"), ["j/k", "Space Esc", "Enter"])
+  })
+})
+
+describe("hintLine", () => {
+  it("puts each key in bold before what it does", () => {
+    assert.equal(Model.hintLine([{ key: "j/k", label: "move" }, { key: "l", label: "open" }]), "<b>j/k</b> move   <b>l</b> open")
+    assert.equal(Model.hintLine([]), "")
+  })
+
+  it("spells out what styled text would read as markup", () => {
+    assert.ok(Model.hintLine(Model.lookHints("pdf")).includes("<b>&lt; &gt;</b> pages"))
+    assert.equal(Model.hintLine([{ key: "a&b", label: "<i>x</i>" }]), "<b>a&amp;b</b> &lt;i&gt;x&lt;/i&gt;")
+  })
+
+  it("leaves every other hint line as it was", () => {
+    for (const mode of Object.keys(Model.HINTS)) {
+      assert.equal(Model.hintLine(Model.hints(mode)), Model.hints(mode).map((h) => "<b>" + h.key + "</b> " + h.label).join("   "))
+    }
   })
 })
 
@@ -2043,29 +2388,52 @@ describe("itemMenu", () => {
 
 describe("folderMenu", () => {
   it("offers new, paste, the sort columns, bookmark and Nautilus for a folder", () => {
-    const menu = Model.folderMenu(HOME, false, true, "size", false)
-    assert.deepEqual(menu.map((i) => i.id), ["newfolder", "newfile", "paste", "selectall", "hidden", "sort:name", "sort:modified", "sort:size", "sort:type", "bookmark", "nautilus"])
+    const menu = Model.folderMenu(HOME, false, true, true, false, "size", false)
+    assert.deepEqual(menu.map((i) => i.id), ["newfolder", "newfile", "paste", "selectall", "hidden", "places", "typetojump", "sort:name", "sort:modified", "sort:size", "sort:type", "bookmark", "nautilus"])
     assert.equal(menu.find((i) => i.id === "paste").disabled, true)
     assert.equal(menu.find((i) => i.id === "hidden").label, "Hide hidden files")
     assert.equal(menu.find((i) => i.id === "hidden").icon, Model.GLYPHS.hiddenHidden)
-    assert.equal(Model.folderMenu(HOME, false, false, "name", false).find((i) => i.id === "hidden").icon, Model.GLYPHS.hiddenShown)
+    assert.equal(Model.folderMenu(HOME, false, false, true, false, "name", false).find((i) => i.id === "hidden").icon, Model.GLYPHS.hiddenShown)
     assert.match(menu.find((i) => i.id === "sort:size").label, /✓$/)
-    assert.equal(Model.folderMenu(HOME, true, false, "name", true).find((i) => i.id === "bookmark").label, "Remove bookmark")
+    assert.equal(Model.folderMenu(HOME, true, false, true, false, "name", true).find((i) => i.id === "bookmark").label, "Remove bookmark")
+  })
+
+  it("shows or hides the places sidebar from any folder, the Trash too", () => {
+    const shown = Model.folderMenu(HOME, false, false, true, false, "name", false).find((i) => i.id === "places")
+    assert.equal(shown.label, "Hide places")
+    assert.equal(shown.icon, Model.GLYPHS.placesHidden)
+    const hidden = Model.folderMenu(HOME, false, false, false, false, "name", false).find((i) => i.id === "places")
+    assert.equal(hidden.label, "Show places")
+    assert.equal(hidden.icon, Model.GLYPHS.placesShown)
+    assert.equal(Model.folderMenu(Model.TRASH, false, false, false, false, "name", false, true).find((i) => i.id === "places").label, "Show places")
+  })
+
+  it("ticks typing to jump on and off from any folder, the Trash too", () => {
+    const on = Model.folderMenu(HOME, false, false, true, true, "name", false).find((i) => i.id === "typetojump")
+    assert.equal(on.label, "Type to jump")
+    assert.equal(on.icon, Model.GLYPHS.typeToJump)
+    assert.equal(on.checked, true)
+    // The tick is the menu's, apart from the label, as with the settings.
+    assert.ok(!on.label.includes("✓"))
+    assert.equal(Model.folderMenu(HOME, false, false, true, false, "name", false).find((i) => i.id === "typetojump").checked, false)
+    assert.equal(Model.folderMenu(HOME, false, false, true, undefined, "name", false).find((i) => i.id === "typetojump").checked, false)
+    assert.equal(Model.folderMenu(Model.TRASH, false, false, true, true, "name", false).find((i) => i.id === "typetojump").checked, true)
+    assert.equal(Model.folderMenu(Model.RECENT, false, false, true, true, "name", false).find((i) => i.id === "typetojump").checked, true)
   })
 
   it("offers to extract the whole archive from inside it", () => {
-    assert.deepEqual(Model.folderMenu(Model.archiveLocation(ZIP, "docs"), true, false, "name", false).map((i) => i.id), ["extractall", "selectall", "hidden", "sort:name", "sort:modified", "sort:size", "sort:type"])
+    assert.deepEqual(Model.folderMenu(Model.archiveLocation(ZIP, "docs"), true, false, true, false, "name", false).map((i) => i.id), ["extractall", "selectall", "hidden", "places", "typetojump", "sort:name", "sort:modified", "sort:size", "sort:type"])
   })
 
-  it("keeps Recent to selection and view, and the Trash to emptying", () => {
-    assert.deepEqual(Model.folderMenu(Model.RECENT, true, false, "name", false).map((i) => i.id), ["selectall", "hidden", "sort:name", "sort:modified", "sort:size", "sort:type"])
-    assert.deepEqual(Model.folderMenu(Model.TRASH, true, false, "name", false).map((i) => i.id), ["emptytrash"])
+  it("keeps Recent to selection and view, and the Trash to emptying, the places and typing", () => {
+    assert.deepEqual(Model.folderMenu(Model.RECENT, true, false, true, false, "name", false).map((i) => i.id), ["selectall", "hidden", "places", "typetojump", "sort:name", "sort:modified", "sort:size", "sort:type"])
+    assert.deepEqual(Model.folderMenu(Model.TRASH, true, false, true, false, "name", false).map((i) => i.id), ["emptytrash", "places", "typetojump"])
   })
 
   it("ends with Settings when it is offered, in the Trash too", () => {
-    assert.equal(Model.folderMenu(HOME, false, false, "name", false, true).at(-1).id, "settings")
-    assert.deepEqual(Model.folderMenu(Model.TRASH, false, false, "name", false, true).map((i) => i.id), ["emptytrash", "settings"])
-    assert.ok(!Model.folderMenu(HOME, false, false, "name", false, false).some((i) => i.id === "settings"))
+    assert.equal(Model.folderMenu(HOME, false, false, true, false, "name", false, true).at(-1).id, "settings")
+    assert.deepEqual(Model.folderMenu(Model.TRASH, false, false, true, false, "name", false, true).map((i) => i.id), ["emptytrash", "places", "typetojump", "settings"])
+    assert.ok(!Model.folderMenu(HOME, false, false, true, false, "name", false, false).some((i) => i.id === "settings"))
   })
 })
 
@@ -2405,6 +2773,238 @@ esac`)
   it("reports free space for a folder", (t) => {
     const s = setup(t)
     assert.deepEqual(Model.parseFree(s.run(["free", s.home]).stdout), { avail: 30, size: 50 })
+  })
+
+  // Git in the scratch home, so the user's own config (signing, hooks) stays
+  // out of it.
+  function git(s, cwd, ...args) {
+    const r = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", ...args], {
+      cwd, encoding: "utf8", env: { HOME: s.home, PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1" },
+    })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout
+  }
+
+  // A repository with two commits on main, one ahead of the branch it
+  // follows and one behind it.
+  function repo(s) {
+    const dir = path.join(s.home, "repo")
+    write(path.join(dir, "README.md"), "# repo\n")
+    write(path.join(dir, "src", "app", "main.js"), "main\n")
+    write(path.join(dir, "src", "util.js"), "util\n")
+    git(s, s.home, "init", "-q", dir)
+    git(s, dir, "add", ".")
+    git(s, dir, "commit", "-qm", "first")
+    git(s, dir, "checkout", "-qb", "upstream")
+    write(path.join(dir, "later.md"), "later\n")
+    git(s, dir, "add", ".")
+    git(s, dir, "commit", "-qm", "upstream")
+    git(s, dir, "checkout", "-q", "main")
+    write(path.join(dir, "mine.md"), "mine\n")
+    git(s, dir, "add", ".")
+    git(s, dir, "commit", "-qm", "mine")
+    git(s, dir, "branch", "-q", "-u", "upstream")
+    return dir
+  }
+
+  it("reports a repository's branch, commit and changes", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    write(path.join(dir, "README.md"), "# changed\n")
+    write(path.join(dir, "src", "app", "new.js"), "new\n")
+    git(s, dir, "add", "src/app/new.js")
+    git(s, dir, "mv", "src/util.js", "src/tools.js")
+    write(path.join(dir, "notes.txt"), "")
+    write(path.join(dir, "build", "out", "app.js"), "")
+    // Names as they are, spaces, a tab and a backslash in them included.
+    write(path.join(dir, " spaced name .txt"), "")
+    write(path.join(dir, "tab\there\\.txt"), "")
+    const head = git(s, dir, "rev-parse", "--short=7", "HEAD").trim()
+    const out = s.run(["git", path.join(dir, "src", "app")]).stdout
+    assert.ok(out.includes(`repo\tmain\t${head}\t1\t1\t${dir}\n`), out)
+    assert.ok(out.endsWith("changes\t7\n"), out)
+    const parsed = Model.parseGit(out)
+    assert.equal(parsed.root, dir)
+    assert.equal(parsed.count, 7)
+    assert.deepEqual(Object.entries(parsed.marks).sort(), [
+      [`${dir}/ spaced name .txt`, "untracked"],
+      [`${dir}/README.md`, "modified"],
+      [`${dir}/build`, "untracked"],
+      [`${dir}/notes.txt`, "untracked"],
+      [`${dir}/src`, "changed"],
+      [`${dir}/src/app`, "changed"],
+      [`${dir}/src/app/new.js`, "added"],
+      [`${dir}/src/tools.js`, "renamed"],
+      [`${dir}/tab\there\\.txt`, "untracked"],
+    ])
+    assert.equal(Model.gitMark(parsed, `${dir}/build/out/app.js`), "untracked")
+  })
+
+  it("names no branch on a detached head and no commit before the first", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    git(s, dir, "checkout", "-q", "--detach")
+    const head = git(s, dir, "rev-parse", "--short=7", "HEAD").trim()
+    assert.equal(s.run(["git", dir]).stdout, `repo\t\t${head}\t0\t0\t${dir}\nchanges\t0\n`)
+    const fresh = path.join(s.home, "fresh")
+    git(s, s.home, "init", "-q", fresh)
+    write(path.join(fresh, "a.txt"), "")
+    assert.equal(s.run(["git", fresh]).stdout, `change\t??\t${fresh}/a.txt\nrepo\tmain\t\t0\t0\t${fresh}\nchanges\t1\n`)
+  })
+
+  it("reports a repository whose folder holds a tab", (t) => {
+    const s = setup(t)
+    const dir = path.join(s.home, "tab\there")
+    git(s, s.home, "init", "-q", dir)
+    write(path.join(dir, "a.txt"), "")
+    const parsed = Model.parseGit(s.run(["git", dir]).stdout)
+    assert.deepEqual([parsed.root, parsed.branch, parsed.count], [dir, "main", 1])
+    assert.equal(parsed.marks[`${dir}/a.txt`], "untracked")
+  })
+
+  it("reports a repository at the root, with no second slash", (t) => {
+    const s = setup(t)
+    // git as a repository at / answers: a change in a folder and an
+    // untracked folder.
+    fakeCommand(s.bin, "git", [
+      'case " $* " in',
+      '  *" rev-parse "*) echo / ;;',
+      `  *" status "*) printf '%s\\0' '# branch.oid abc1234def' '# branch.head main' '1 .M N... 100644 100644 100644 a b etc/hosts' '? new/' ;;`,
+      "esac",
+    ].join("\n"))
+    const out = s.run(["git", s.home]).stdout
+    assert.equal(out, "change\t.M\t/etc/hosts\nchange\t??\t/new/\nrepo\tmain\tabc1234\t0\t0\t/\nchanges\t2\n")
+    const parsed = Model.parseGit(out)
+    assert.deepEqual(Object.entries(parsed.marks).sort(), [["/etc", "changed"], ["/etc/hosts", "modified"], ["/new", "untracked"]])
+    assert.equal(Model.gitMark(parsed, "/new/a.txt"), "untracked")
+  })
+
+  it("spells the top the way a link to the repository does", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    write(path.join(dir, "src", "app", "main.js"), "changed\n")
+    const alias = path.join(s.home, "alias")
+    fs.symlinkSync(dir, alias)
+    const parsed = Model.parseGit(s.run(["git", path.join(alias, "src")]).stdout)
+    assert.equal(parsed.root, alias)
+    assert.deepEqual(Object.entries(parsed.marks).sort(), [[`${alias}/src`, "changed"], [`${alias}/src/app`, "changed"], [`${alias}/src/app/main.js`, "modified"]])
+    assert.equal(Model.parseGit(s.run(["git", alias]).stdout).root, alias)
+  })
+
+  it("lets a link into the repository stand for its top", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    write(path.join(dir, "src", "app", "main.js"), "changed\n")
+    write(path.join(dir, "README.md"), "# changed\n")
+    // Under a folder that is not the repository, and under one that is.
+    const link = path.join(s.home, "other", "src")
+    fs.mkdirSync(path.dirname(link))
+    fs.symlinkSync(path.join(dir, "src"), link)
+    fs.symlinkSync("src", path.join(dir, "code"))
+    for (const top of [link, path.join(dir, "code")]) {
+      const parsed = Model.parseGit(s.run(["git", path.join(top, "app")]).stdout)
+      assert.deepEqual([parsed.root, parsed.branch, parsed.count], [top, "main", 3])
+      // The changes outside it are counted and listed, but mark no row.
+      assert.deepEqual([parsed.listed, parsed.marked], [3, 1])
+      assert.deepEqual(Object.entries(parsed.marks).sort(), [[`${top}/app`, "changed"], [`${top}/app/main.js`, "modified"]])
+    }
+    // An untracked folder holding the link holds all that is below it.
+    write(path.join(dir, "new", "deep", "a.txt"), "")
+    fs.symlinkSync(path.join(dir, "new", "deep"), path.join(s.home, "deep"))
+    const parsed = Model.parseGit(s.run(["git", path.join(s.home, "deep")]).stdout)
+    assert.equal(parsed.root, path.join(s.home, "deep"))
+    assert.equal(Model.gitMark(parsed, path.join(s.home, "deep", "a.txt")), "untracked")
+    assert.deepEqual([parsed.listed, parsed.marked], [4, 1])
+  })
+
+  it("leaves out a name holding a line break, but counts it", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    write(path.join(dir, "two\nlines.txt"), "")
+    write(path.join(dir, "fine.txt"), "")
+    const out = s.run(["git", dir]).stdout
+    assert.deepEqual(out.split("\n").filter((l) => l.startsWith("change\t")), [`change\t??\t${dir}/fine.txt`])
+    assert.ok(out.endsWith("changes\t2\n"), out)
+  })
+
+  it("lists no more than its limit of changes, but counts them all", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    for (let i = 0; i <= 5000; i++) fs.writeFileSync(path.join(dir, `f${i}.txt`), "")
+    const out = s.run(["git", dir]).stdout
+    assert.equal(out.split("\n").filter((l) => l.startsWith("change\t")).length, 5000)
+    assert.ok(out.endsWith("changes\t5001\n"))
+    assert.equal(Model.gitChanges(Model.parseGit(out)), "5001 changes, 5000 marked")
+  })
+
+  it("names no repository when git is cut short", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    write(path.join(dir, "README.md"), "# changed\n")
+    // Stopped by its time limit once the status is out, as timeout does.
+    fakeCommand(s.bin, "git", 'if [[ " $* " == *" status "* ]]; then PATH=/usr/bin:/bin git "$@"; exit 124; fi\nPATH=/usr/bin:/bin exec git "$@"')
+    const r = s.run(["git", dir])
+    assert.equal(r.status, 1)
+    assert.ok(!r.stdout.includes("repo\t") && !r.stdout.includes("changes\t"), r.stdout)
+    assert.equal(Model.parseGit(r.stdout).root, "")
+  })
+
+  it("prints nothing outside a repository, and fails for a missing folder", (t) => {
+    const s = setup(t)
+    assert.equal(s.run(["git", s.home]).stdout, "")
+    // Inside the repository's own folder there is no work tree to report.
+    const dir = repo(s)
+    assert.equal(s.run(["git", path.join(dir, ".git")]).stdout, "")
+    assert.equal(s.run(["git", path.join(s.home, "gone")]).stdout, `error\tno folder at ${s.home}/gone\n`)
+    // Without git there is nothing to say.
+    const bare = path.join(s.dir, "bare")
+    fs.mkdirSync(bare)
+    assert.equal(runScript("joamag.files", "files.sh", ["git", dir], { path: bare, env: s.env }).stdout, "")
+  })
+
+  it("never runs the commands a repository's own config names", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    // A clean filter, one whose name -c could not set as it holds "=", the
+    // file system monitor and an index hook, each leaving a mark when run.
+    const ran = path.join(s.dir, "ran")
+    const filter = fakeCommand(s.bin, "filter", `echo "$1" >> "${ran}"; cat`)
+    const monitor = fakeCommand(s.bin, "monitor", `echo monitor >> "${ran}"`)
+    fakeCommand(path.join(dir, ".git", "hooks"), "post-index-change", `echo hook >> "${ran}"`)
+    write(path.join(dir, ".git", "info", "attributes"), "README.md filter=evil\nmine.md filter=a=b\n")
+    git(s, dir, "config", "filter.evil.clean", `${filter} evil`)
+    git(s, dir, "config", "filter.evil.required", "true")
+    git(s, dir, "config", "filter.a=b.clean", `${filter} equals`)
+    git(s, dir, "config", "core.fsmonitor", monitor)
+    git(s, dir, "config", "core.hooksPath", path.join(dir, ".git", "hooks"))
+    // The same size and a new time: git has to read the files again.
+    const racy = () => {
+      const later = new Date(Date.now() + 3600 * 1000 * (1 + Math.random()))
+      for (const name of ["README.md", "mine.md"]) fs.utimesSync(path.join(dir, name), later, later)
+    }
+    racy()
+    // Plain git status runs them all, so the repository is a real threat.
+    git(s, dir, "status", "--porcelain")
+    assert.deepEqual(fs.readFileSync(ran, "utf8").trim().split("\n").sort(), ["equals", "evil", "hook", "monitor"])
+    fs.rmSync(ran)
+    racy()
+    const out = s.run(["git", dir]).stdout
+    assert.ok(!fs.existsSync(ran), fs.existsSync(ran) ? fs.readFileSync(ran, "utf8") : "")
+    // Required, the switched-off filter still lets the status through.
+    assert.ok(out.includes(`repo\tmain\t`), out)
+  })
+
+  it("keeps the user's own filters", (t) => {
+    const s = setup(t)
+    const dir = repo(s)
+    const ran = path.join(s.dir, "ran")
+    const filter = fakeCommand(s.bin, "filter", `echo "$1" >> "${ran}"; cat`)
+    write(path.join(s.home, ".gitconfig"), `[filter "mine"]\n\tclean = ${filter} mine\n`)
+    write(path.join(dir, ".git", "info", "attributes"), "README.md filter=mine\n")
+    const later = new Date(Date.now() + 3600 * 1000)
+    fs.utimesSync(path.join(dir, "README.md"), later, later)
+    s.run(["git", dir])
+    assert.equal(fs.readFileSync(ran, "utf8"), "mine\n")
   })
 
   it("lists recent files newest first, skipping the ones that are gone", (t) => {
@@ -3689,6 +4289,7 @@ exit 0`)
     assert.equal(s.run(["bogus"]).status, 1)
     assert.equal(s.run([]).status, 1)
     assert.equal(s.run(["free"]).status, 1)
+    assert.equal(s.run(["git"]).status, 1)
     assert.equal(s.run(["reveal"]).status, 1)
     assert.equal(s.run(["default"]).stdout, "error\tdefault takes on or off\n")
     assert.equal(s.run(["chooser", "maybe"]).stdout, "error\tchooser takes on or off\n")

@@ -9,9 +9,9 @@ import "Model.js" as Model
 
 // Folder icon in the bar; the popup is a file navigator in the spirit of
 // GNOME Files: a header with back, forward, up, the path, the filter and the
-// view switch, the tabs under it, the folder as a list, a grid or columns
-// with an optional preview, then a status line, the actions and a key hint
-// line. It pops out into a regular window with the places sidebar and docks
+// view switch, the tabs under it, the places sidebar beside the folder as a
+// list, a grid or columns with an optional preview, then a status line, the
+// actions and a key hint line. It pops out into a regular window and docks
 // back into the bar with the same tabs. Left click opens (or docks the
 // window back), right click pops out or docks, middle click opens Nautilus.
 Panel {
@@ -40,10 +40,12 @@ Panel {
   property bool finding: false
   property string findText: ""
 
-  // Places, bookmarks, drives and the trash count from files.sh, and the
-  // free space of the filesystem the folder on screen lives on.
+  // Places, bookmarks, drives and the trash count from files.sh, the free
+  // space of the filesystem the folder on screen lives on, and the git
+  // repository it is in.
   property var placesData: Model.parsePlaces("")
   property var freeSpace: Model.parseFree("")
+  property var git: Model.parseGit("")
 
   // The folder model's rows, and the lists that are not folders on disk.
   property var folderEntries: []
@@ -193,6 +195,8 @@ Panel {
 
   readonly property bool showHidden: setting("showHidden", false) === true
   readonly property bool showPreview: setting("showPreview", false) === true
+  readonly property bool showPlaces: setting("showPlaces", true) === true
+  readonly property bool typeToJump: setting("typeToJump", false) === true
   readonly property string sortKey: Model.normalizeSortKey(setting("sortKey", "name"))
   readonly property bool sortDescending: setting("sortDescending", false) === true
   readonly property int columnWidth: Model.columnWidth(setting("columnWidth", Model.COLUMN_WIDTH))
@@ -210,6 +214,9 @@ Panel {
   readonly property bool inTrash: location === Model.TRASH
   readonly property bool inRecent: location === Model.RECENT
   readonly property bool inFolder: !Model.isVirtual(location)
+  // The repository while the folder on screen is inside it, for the status
+  // line and the rows' marks; null anywhere else.
+  readonly property var gitShown: inFolder && Model.isUnder(location, git.root) ? git : null
   // Inside an archive: { archive, inner }, read-only.
   readonly property var archiveAt: Model.splitArchive(location)
   readonly property bool inArchive: archiveAt !== null
@@ -595,6 +602,14 @@ Panel {
     persistSetting("showPreview", !showPreview)
   }
 
+  function togglePlaces() {
+    persistSetting("showPlaces", !showPlaces)
+  }
+
+  function toggleTypeToJump() {
+    persistSetting("typeToJump", !typeToJump)
+  }
+
   function sortBy(key) {
     var next = Model.nextSort(sortKey, sortDescending, key)
     persistSettings({ sortKey: next.key, sortDescending: next.descending })
@@ -616,6 +631,7 @@ Panel {
       previewTimer.stop()
       previewEntry = cursorEntry
       freeTimer.restart()
+      gitTimer.restart()
     }
   }
 
@@ -636,6 +652,19 @@ Panel {
     if (!placesProc.running) placesProc.running = true
   }
 
+  // A read asked for while one runs goes once that one ends, and what that
+  // one finds is only kept if the folder is still the one on screen.
+  function readGit() {
+    if (!inFolder) return
+    if (gitProc.running) {
+      gitProc.again = true
+      return
+    }
+    gitProc.target = location
+    gitProc.command = [scriptPath, "git", location]
+    gitProc.running = true
+  }
+
   // Qt's folder model lists the folder and follows changes on disk; its
   // rows are copied into plain entries so every view, Recent and the Trash
   // share one shape. An entry whose size and date did not change is reused,
@@ -649,6 +678,8 @@ Panel {
     }
     // Half read, the folder would show as empty or cut short.
     if (folderModel.status === FolderListModel.Loading) return
+    // This read takes in every change so far, so a wait for one is over.
+    snapshotTimer.stop()
     folderDirty = false
     var cache = entryCache
     var next = {}
@@ -678,6 +709,8 @@ Panel {
       chooserWaiting = ""
       Qt.callLater(root.acceptChooser)
     }
+    // What changed on disk may have changed what git reports.
+    if (!same) gitTimer.restart()
     if (same && listedFolder === location) return
     var refresh = listedFolder === location
     listedFolder = location
@@ -686,13 +719,18 @@ Panel {
   }
 
   // A refresh of the folder on screen keeps the cursor on its file and the
-  // views scrolled where they were.
+  // views scrolled where they were. An entry asked for lands once they are,
+  // so that they bring it into sight.
   function keepPlace(apply) {
     var path = cursorEntry ? cursorEntry.path : ""
     var before = entries
+    var select = pendingSelect
+    var rename = pendingRename
+    pendingSelect = ""
+    pendingRename = ""
     listingWillChange()
     apply()
-    if (path !== "" && pendingSelect === "") {
+    if (path !== "") {
       var idx = Model.indexOfPath(entries, path)
       if (idx >= 0) {
         if (anchorIndex === cursorIndex) anchorIndex = idx
@@ -701,6 +739,9 @@ Panel {
     }
     settleFrom(before)
     listingChanged()
+    pendingSelect = select
+    pendingRename = rename
+    landPending()
   }
 
   function search() {
@@ -733,24 +774,25 @@ Panel {
     if (deep) searchEntries = searchEntries.concat(Model.parseEntries(lines.join("\n")))
   }
 
-  // The cursor on the entry asked for, once it is listed.
+  // The cursor on the entry asked for, once it is listed, and a new one's
+  // name open to be typed.
   function landPending() {
-    if (pendingSelect === "") return
-    var idx = Model.indexOfPath(entries, pendingSelect)
-    if (idx < 0) return
-    cursorIndex = idx
-    anchorIndex = idx
-    pendingSelect = ""
+    var idx = pendingSelect !== "" ? Model.indexOfPath(entries, pendingSelect) : -1
+    if (idx >= 0) {
+      cursorIndex = idx
+      anchorIndex = idx
+      pendingSelect = ""
+    }
+    if (pendingRename !== "" && Model.indexOfPath(entries, pendingRename) >= 0) {
+      startRename(pendingRename)
+      pendingRename = ""
+    }
   }
 
   // A fresh listing keeps the cursor on the same entry, or lands it on the
   // one asked for; the selection drops what went away.
   onEntriesChanged: {
     landPending()
-    if (pendingRename !== "" && Model.indexOfPath(entries, pendingRename) >= 0) {
-      startRename(pendingRename)
-      pendingRename = ""
-    }
     if (selected.length > 0) selected = Model.keepSelected(selected, entries)
     cursorIndex = Model.clampIndex(cursorIndex, entries.length)
   }
@@ -1604,6 +1646,8 @@ Panel {
       if (r.created.length > 0) {
         pendingSelect = r.created[0]
         pendingRename = r.created[0]
+        // Listed already when the folder was read before this answer came.
+        landPending()
       }
       break
     case "trash":
@@ -1842,7 +1886,7 @@ Panel {
   }
 
   function folderMenu() {
-    return Model.folderMenu(location, !!clipboard, showHidden, sortKey, bookmarked, chooser === null)
+    return Model.folderMenu(location, !!clipboard, showHidden, showPlaces, typeToJump, sortKey, bookmarked, chooser === null)
   }
 
   function settingsMenu() {
@@ -1890,6 +1934,8 @@ Panel {
     case "newfile": newItem("touch"); break
     case "selectall": selectAll(); break
     case "hidden": toggleHidden(); break
+    case "places": togglePlaces(); break
+    case "typetojump": toggleTypeToJump(); break
     case "nautilus": openNautilus(); break
     case "settings": openMenu(settingsMenu(), from ? from.x : -1, from ? from.y : -1, null, from !== null && from.alignRight); break
     case "extracthere": if (target && Model.isArchive(target)) extractHere(target.path, target.modified); break
@@ -2145,6 +2191,13 @@ Panel {
     return chooser !== null && !entry.dir && !Model.chooserPicks(chooser, chooserFilter, entry)
   }
 
+  // A changed file's name in its mark's colour; a folder only holding
+  // changes keeps COLOR.
+  function markColor(mark, color) {
+    if (mark === "conflict") return Color.urgent
+    return mark === "" || mark === "changed" ? color : Color.accent
+  }
+
   // ---- Keyboard ---------------------------------------------------------
 
   // The panel keys of the other widgets (j/k, h/l, Enter, Esc, g, the hint
@@ -2221,6 +2274,17 @@ Panel {
         return true
       }
       return false
+    }
+    // Typing to jump: a letter or a digit starts a name, as f does, and Alt
+    // with one does what that key alone does otherwise.
+    if (typeToJump && !alt && Model.startsName(text)) {
+      startFind()
+      findTo(text)
+      return true
+    }
+    if (typeToJump && alt && Model.altChar(key, shift) !== "") {
+      text = Model.altChar(key, shift)
+      alt = false
     }
     if (alt) {
       if (key === Qt.Key_Left) back()
@@ -2480,6 +2544,14 @@ Panel {
     }
   }
 
+  // Soon after a folder shows, so the marks follow the rows closely, yet
+  // once for a run of folders gone through quickly.
+  Timer {
+    id: gitTimer
+    interval: 250
+    onTriggered: root.readGit()
+  }
+
   // Finding stops a second after the last letter, or two when none came.
   Timer {
     id: findTimer
@@ -2523,6 +2595,16 @@ Panel {
     onTriggered: root.refreshPlaces()
   }
 
+  // Staging, a commit or a checkout made elsewhere changes no file on
+  // screen, so git is read again every few seconds while a repository is;
+  // a read still running is left to finish.
+  Timer {
+    interval: 5000
+    running: root.shown && root.gitShown !== null
+    repeat: true
+    onTriggered: if (!gitProc.running) root.readGit()
+  }
+
   Process {
     id: placesProc
     command: [root.scriptPath, "places"]
@@ -2532,6 +2614,27 @@ Panel {
   Process {
     id: freeProc
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.freeSpace = Model.parseFree(text) }
+  }
+
+  Process {
+    id: gitProc
+    property string target: ""
+    property bool again: false
+    // The last answer: the same one again, as most of the regular reads
+    // bring, is neither parsed nor shown again.
+    property string answer: ""
+    stdout: StdioCollector { id: gitOut; waitForEnd: true }
+    // A read that failed, cut short in a huge repository say, leaves what is
+    // shown as it is, and the regular reads with it.
+    onExited: function(exitCode) {
+      if (exitCode === 0 && target === root.location && gitOut.text !== answer) {
+        answer = gitOut.text
+        root.git = Model.parseGit(answer)
+      }
+      if (!again) return
+      again = false
+      root.readGit()
+    }
   }
 
   Process {
@@ -2702,7 +2805,10 @@ Panel {
     open: root.opened
     focusTarget: panel.loadedContent ? panel.loadedContent.view : null
     mask: root.dragPaths.length > 0 && panel.loadedContent ? cardRegion : screenRegion
-    contentWidth: panel.fittedContentWidth(Style.space(720))
+    // Wider by the places sidebar, so the files keep their room; while its
+    // edge is dragged the sidebar takes from them, and the popup follows
+    // once it is let go.
+    contentWidth: panel.fittedContentWidth(Style.space(720 + (root.showPlaces ? root.sidebarWidth + 10 : 0)))
     contentHeight: panel.fittedContentHeight(Style.space(560))
 
     // Built the first time the popup opens rather than at shell start, on
@@ -2879,11 +2985,11 @@ Panel {
       anchors.fill: parent
       spacing: Style.space(10)
 
-      // ---------- Places sidebar, once it is a window ----------
+      // ---------- Places sidebar, unless the ⋮ menu hides it ----------
       Sidebar {
         id: sidebar
-        visible: viewRoot.windowed
-        width: viewRoot.windowed ? Math.min(Style.space(root.sidebarDrag || root.sidebarWidth), viewRoot.sidebarRoom) : 0
+        visible: root.showPlaces
+        width: root.showPlaces ? Math.min(Style.space(root.sidebarDrag || root.sidebarWidth), viewRoot.sidebarRoom) : 0
         height: parent.height
         foreground: viewRoot.foreground
 
@@ -2900,7 +3006,7 @@ Panel {
 
       Column {
         id: main
-        width: parent.width - (viewRoot.windowed ? sidebar.width + parent.spacing : 0)
+        width: parent.width - (root.showPlaces ? sidebar.width + parent.spacing : 0)
         height: parent.height
         spacing: Style.space(8)
 
@@ -3260,8 +3366,42 @@ Panel {
             width: parent.width
           }
 
-          // Count and selection on the left; clipboard, hidden files and
-          // free space on the right.
+          // The item under the cursor by its full path, its folder faint and
+          // its name bold; the folder gives way first when it is long.
+          Item {
+            readonly property var line: Model.pathLine(root.cursorEntry, root.location)
+            width: parent.width
+            height: pathName.implicitHeight
+
+            Text {
+              id: pathDir
+              width: Math.min(implicitWidth, parent.width - pathName.width)
+              textFormat: Text.PlainText
+              text: parent.line.dir
+              color: viewRoot.foreground
+              opacity: 0.6
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideMiddle
+            }
+
+            Text {
+              id: pathName
+              // Where the folder's text ends: cut short, it leaves room.
+              x: pathDir.contentWidth
+              width: Math.min(implicitWidth, parent.width)
+              textFormat: Text.PlainText
+              text: parent.line.name
+              color: viewRoot.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              font.bold: true
+              elide: Text.ElideMiddle
+            }
+          }
+
+          // Count and selection on the left; the branch, the changes, the
+          // clipboard, hidden files and free space on the right.
           Item {
             width: parent.width
             height: Math.max(statusLeft.implicitHeight, statusRight.implicitHeight)
@@ -3269,7 +3409,7 @@ Panel {
             Text {
               id: statusLeft
               anchors.left: parent.left
-              anchors.right: statusRight.left
+              anchors.right: statusGit.left
               anchors.rightMargin: Style.space(10)
               anchors.verticalCenter: parent.verticalCenter
               textFormat: Text.PlainText
@@ -3286,6 +3426,20 @@ Panel {
               elide: Text.ElideRight
             }
 
+            // The branch stands out from the rest of the line.
+            Text {
+              id: statusGit
+              anchors.right: statusRight.left
+              anchors.verticalCenter: parent.verticalCenter
+              width: Math.min(implicitWidth, parent.width / 3)
+              textFormat: Text.PlainText
+              text: Model.gitBranch(root.gitShown)
+              color: Color.accent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              elide: Text.ElideMiddle
+            }
+
             Text {
               id: statusRight
               anchors.right: parent.right
@@ -3293,10 +3447,13 @@ Panel {
               textFormat: Text.PlainText
               text: {
                 var parts = []
+                var changes = Model.gitChanges(root.gitShown)
+                if (changes !== "") parts.push(changes)
                 if (root.clipboard) parts.push((root.clipboard.mode === "copy" ? "󰆏 " : "󰆐 ") + root.clipboard.paths.length + " in clipboard")
                 if (root.showHidden) parts.push("hidden files shown")
                 if (root.inFolder && isFinite(root.freeSpace.avail)) parts.push(Model.formatSize(root.freeSpace.avail) + " free")
-                return parts.join(" · ")
+                var line = parts.join(" · ")
+                return statusGit.text !== "" && line !== "" ? " · " + line : line
               }
               color: root.clipboard ? Color.accent : viewRoot.foreground
               opacity: root.clipboard ? 1 : 0.6
@@ -3490,7 +3647,7 @@ Panel {
           Text {
             width: parent.width
             textFormat: Text.StyledText
-            text: Model.hints(root.hintMode).map(function(h) { return "<b>" + h.key + "</b> " + h.label }).join("   ")
+            text: Model.hintLine(Model.hints(root.hintMode, root.typeToJump))
             color: viewRoot.foreground
             opacity: 0.45
             font.family: root.fontFamily
@@ -3629,15 +3786,21 @@ Panel {
       z: 100
 
       // On the press, whatever the pointer does after: a side button
-      // often nudges the mouse, which would cancel a tap.
-      MouseArea {
+      // often nudges the mouse, which would cancel a tap. A handler, as a
+      // MouseArea has a cursor of its own, the arrow, and over the whole
+      // view it would hide every other; in an item of its own, since the
+      // handler below would otherwise take every press from it.
+      Item {
         anchors.fill: parent
-        acceptedButtons: Qt.BackButton | Qt.ForwardButton
-        onPressed: function(mouse) {
-          // Not while a card asks something, as with the keys.
-          if (root.confirm || root.conflictJob || root.chooserClash) return
-          if (mouse.button === Qt.BackButton) root.back()
-          else root.forward()
+
+        PointHandler {
+          acceptedButtons: Qt.BackButton | Qt.ForwardButton
+          onActiveChanged: {
+            // Not while a card asks something, as with the keys.
+            if (!active || root.confirm || root.conflictJob || root.chooserClash) return
+            if (point.pressedButtons & Qt.BackButton) root.back()
+            else root.forward()
+          }
         }
       }
 
@@ -3659,10 +3822,11 @@ Panel {
   // Discrete wheel scrolling: a notch moves the view a whole number of rows
   // (the system's wheel step) and lands on a row edge, with no glide, so the
   // files stay where the wheel left them; a touchpad's small deltas add up
-  // to whole rows. It lies over the view and takes only the wheel, so
-  // clicks, hovers and drags reach the rows. A sideways wheel (or
-  // Shift+wheel) moves SIDEWAYS a column at a time, for the columns view.
-  // The views do not flick: pressing and dragging moves files instead.
+  // to whole rows. It lies under the view and takes only the wheel, which
+  // the view, not flicking, leaves to it: clicks, hovers and drags reach
+  // the rows, and the cursors on them show over its own. A sideways wheel
+  // (or Shift+wheel) moves SIDEWAYS a column at a time, for the columns
+  // view. The views do not flick: pressing and dragging moves files instead.
   component StepScroll: MouseArea {
     id: stepScroll
     required property Flickable flick
@@ -3673,6 +3837,7 @@ Panel {
     property real carry: 0
     property real sideCarry: 0
     anchors.fill: flick
+    z: -1
     acceptedButtons: Qt.NoButton
     onWheel: function(wheel) {
       var dx = wheel.angleDelta.x || wheel.pixelDelta.x
@@ -4056,6 +4221,10 @@ Panel {
         transform: Translate { y: root.settle > 0 ? (root.settleShifts[listRow.entry.path] || 0) * root.settle * listPane.rowHeight : 0 }
       }
 
+      // Room below the last row however long the folder, as Finder keeps,
+      // so there is always empty space for the folder's own menu.
+      footer: Item { width: list.width; height: Math.round(listPane.rowHeight * 0.7) }
+
       // Empty space below the rows: click clears the selection, a drag
       // draws a selection band, right click opens the folder menu.
       MouseArea {
@@ -4253,6 +4422,20 @@ Panel {
     }
   }
 
+  // A changed row's letter, as VS Code's Explorer has them, or the dot of a
+  // folder holding changes; a conflict in the urgent colour.
+  component GitMark: Text {
+    required property string mark
+    visible: mark !== ""
+    horizontalAlignment: Text.AlignHCenter
+    textFormat: Text.PlainText
+    text: Model.GIT_LETTERS[mark] || ""
+    color: mark === "conflict" ? Color.urgent : Color.accent
+    font.family: root.fontFamily
+    font.pixelSize: Style.font.caption
+    font.bold: true
+  }
+
   component EntryRow: Item {
     id: row
     required property var entry
@@ -4271,6 +4454,7 @@ Panel {
     readonly property bool isCursor: root.cursorIndex === entryIndex
     readonly property bool isCut: root.clipboard !== null && root.clipboard.mode === "cut" && root.clipboard.paths.indexOf(entry.path) >= 0
     readonly property bool renaming: root.renamePath === entry.path
+    readonly property string mark: Model.gitMark(root.gitShown, entry.path)
 
     // The cursor, the hover and the selection on the row itself, so they
     // go wherever the row goes: scrolled, reused for another file, settling
@@ -4314,15 +4498,24 @@ Panel {
             id: rowName
             visible: !row.renaming
             anchors.left: parent.left
-            anchors.right: parent.right
+            anchors.right: rowMark.visible ? rowMark.left : parent.right
+            anchors.rightMargin: rowMark.visible ? Style.space(4) : 0
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: row.entry.name
-            color: row.foreground
+            color: root.markColor(row.mark, row.foreground)
             font.family: root.fontFamily
             font.pixelSize: Style.font.bodySmall
             font.bold: row.entry.dir
             elide: Text.ElideMiddle
+          }
+
+          GitMark {
+            id: rowMark
+            visible: mark !== "" && !row.renaming
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            mark: row.mark
           }
 
           // A text field is the heaviest thing a row could carry; only the
@@ -4524,6 +4717,7 @@ Panel {
         readonly property bool isCursor: root.cursorIndex === index
         readonly property bool isCut: root.clipboard !== null && root.clipboard.mode === "cut" && root.clipboard.paths.indexOf(entry.path) >= 0
         readonly property bool renaming: root.renamePath === entry.path
+        readonly property string mark: Model.gitMark(root.gitShown, entry.path)
         // Pictures and a PDF's first page come from the file; video, audio,
         // documents and fonts from a system thumbnailer, asked for as the
         // tile shows.
@@ -4590,6 +4784,13 @@ Panel {
               font.family: root.fontFamily
               font.pixelSize: Style.font.display
             }
+
+            // In the corner, over a picture too.
+            GitMark {
+              anchors.top: parent.top
+              anchors.right: parent.right
+              mark: tile.mark
+            }
           }
 
           Item {
@@ -4604,7 +4805,7 @@ Panel {
               verticalAlignment: Text.AlignVCenter
               textFormat: Text.PlainText
               text: tile.entry.name
-              color: gridPane.foreground
+              color: root.markColor(tile.mark, gridPane.foreground)
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
               elide: Text.ElideMiddle
@@ -4660,6 +4861,9 @@ Panel {
           }
         }
       }
+
+      // Room below the last tiles, as below the list's rows.
+      footer: Item { width: grid.width; height: grid.cellHeight / 2 }
 
       // Off the tiles: click clears the selection, a drag draws a selection
       // band, right click opens the folder menu.
@@ -4888,16 +5092,29 @@ Panel {
               picks: function(from, to) { return Model.bandRows(from.y - currentColumn.originY, to.y - currentColumn.originY, columnsPane.rowHeight, currentColumn.count) }
             }
 
+            // Room below the last row, as in the list.
+            footer: Item { width: currentColumn.width; height: Math.round(columnsPane.rowHeight * 0.7) }
+
             // Empty space below the rows: click clears the selection, a
-            // drag draws a selection band.
+            // drag draws a selection band, right click opens the folder
+            // menu.
             MouseArea {
               z: -1
               width: currentColumn.width
               height: Math.max(currentColumn.height, currentColumn.contentHeight)
-              onPressed: function(mouse) { columnBand.begin(mapToItem(columnBand.parent, mouse.x, mouse.y), mouse.modifiers) }
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
+              onPressed: function(mouse) { if (mouse.button === Qt.LeftButton) columnBand.begin(mapToItem(columnBand.parent, mouse.x, mouse.y), mouse.modifiers) }
               onPositionChanged: function(mouse) { columnBand.follow(mapToItem(columnBand.parent, mouse.x, mouse.y)) }
               onReleased: columnBand.finish()
-              onClicked: if (!columnBand.drew) root.selected = []
+              onClicked: function(mouse) {
+                if (columnBand.drew) return
+                if (mouse.button === Qt.RightButton) {
+                  var p = mapToItem(null, mouse.x, mouse.y)
+                  root.openMenu(root.folderMenu(), p.x, p.y, null)
+                } else {
+                  root.selected = []
+                }
+              }
             }
 
             delegate: Item {
@@ -4909,6 +5126,7 @@ Panel {
 
               readonly property bool renaming: root.renamePath === entry.path
               readonly property bool isCursor: root.cursorIndex === index
+              readonly property string mark: Model.gitMark(root.gitShown, entry.path)
 
               // Coming and going: settling from where it was, fading in when
               // new, and out on its way out.
@@ -4956,14 +5174,23 @@ Panel {
                     id: cellName
                     visible: !cell.renaming
                     anchors.left: parent.left
-                    anchors.right: parent.right
+                    anchors.right: cellMark.visible ? cellMark.left : parent.right
+                    anchors.rightMargin: cellMark.visible ? Style.space(4) : 0
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: cell.entry.name
-                    color: columnsPane.foreground
+                    color: root.markColor(cell.mark, columnsPane.foreground)
                     font.family: root.fontFamily
                     font.pixelSize: Style.font.bodySmall
                     elide: Text.ElideMiddle
+                  }
+
+                  GitMark {
+                    id: cellMark
+                    visible: mark !== "" && !cell.renaming
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    mark: cell.mark
                   }
 
                   Loader {
@@ -5209,6 +5436,7 @@ Panel {
         height: column.rowHeight
 
         readonly property bool open: entry.path === column.openPath
+        readonly property string mark: Model.gitMark(root.gitShown, entry.path)
 
         CursorSurface {
           anchors.fill: parent
@@ -5235,15 +5463,21 @@ Panel {
           }
 
           Text {
-            width: parent.width - root.iconBox - Style.space(24)
+            width: parent.width - root.iconBox - Style.space(24) - (itemMark.visible ? itemMark.width + parent.spacing : 0)
             anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
             text: item.entry.name
-            color: column.foreground
+            color: root.markColor(item.mark, column.foreground)
             font.family: root.fontFamily
             font.pixelSize: Style.font.bodySmall
             font.bold: item.open
             elide: Text.ElideMiddle
+          }
+
+          GitMark {
+            id: itemMark
+            anchors.verticalCenter: parent.verticalCenter
+            mark: item.mark
           }
 
           Text {
@@ -5545,18 +5779,72 @@ Panel {
 
           Image {
             id: pageImage
-            anchors.fill: parent
-            visible: status === Image.Ready
+            // The file on screen, kept while another of its pages is read
+            // (or it is read again at a new size): it stays shown, and so do
+            // the page bar and everything below.
+            property string shownSource: ""
+            property double askedAt: 0
+            property bool quick: false
             // A picture fades in as it is read; one read before shows at once.
-            opacity: status === Image.Ready ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
+            // A page turned to fades in on its own, so that neither fade can
+            // catch the start of the other.
+            property real readIn: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source)) ? 1 : 0
+            Behavior on readIn { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
+            property real turnedIn: 1
+            anchors.fill: parent
+            visible: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source))
+            opacity: readIn * turnedIn
             source: previewRoot.ready && (previewRoot.kind === "image" || previewRoot.kind === "pdf") ? Model.fileUrl(previewRoot.sourcePath) : ""
             currentFrame: previewRoot.kind === "pdf" ? Math.min(root.previewPage, Math.max(0, frameCount - 1)) : 0
             sourceSize.width: Math.round(mediaBox.width)
             sourceSize.height: Math.round(mediaBox.height)
             fillMode: Image.PreserveAspectFit
             asynchronous: true
+            retainWhileLoading: true
+            // A PDF with as many pages as the one before changes no count,
+            // so the count is taken again each time one is read. The new
+            // page fades in as the copy of the old one fades out, but pages
+            // asked for faster than that, or another file, swap in at once,
+            // ending a fade under way. The status is read here, as bindings
+            // on it may not have caught up yet.
+            onStatusChanged: {
+              var same = shownSource !== "" && String(source) === shownSource
+              if (status === Image.Loading && same) {
+                quick = pageFade.running || Date.now() - askedAt < pageFade.duration
+                askedAt = Date.now()
+              }
+              if (status === Image.Ready && same && pageBefore.visible && !quick) pageFade.restart()
+              else pageFade.complete()
+              if (status === Image.Ready) shownSource = String(source)
+              else if (status !== Image.Loading || !same) shownSource = ""
+              if (status === Image.Ready && previewRoot.kind === "pdf") root.previewPages = frameCount
+            }
             onFrameCountChanged: if (previewRoot.kind === "pdf") root.previewPages = frameCount
+          }
+
+          // A PDF page is drawn through a copy of it, which holds the page
+          // on screen while the next one is read and fades out as that one
+          // fades in: turning a page draws the page alone. The copy has none
+          // of the page's own opacity, so it takes it on.
+          ShaderEffectSource {
+            id: pageBefore
+            anchors.fill: parent
+            sourceItem: pageImage
+            visible: previewRoot.kind === "pdf" && pageImage.visible && pageImage.frameCount > 1
+            live: !pageFade.running
+            hideSource: visible && !pageFade.running
+            opacity: pageFade.running ? 1 - pageImage.opacity : pageImage.opacity
+          }
+
+          NumberAnimation {
+            id: pageFade
+            target: pageImage
+            property: "turnedIn"
+            from: 0
+            to: 1
+            duration: Style.duration(160)
+            easing.type: Easing.Bezier
+            easing.bezierCurve: Style.easeOut
           }
 
           Image {
@@ -5772,7 +6060,7 @@ Panel {
     StepScroll { flick: previewFlick; pitch: Style.space(20) }
   }
 
-  // The window's sidebar: the standard folders, the bookmarks Nautilus
+  // The places sidebar: the standard folders, the bookmarks Nautilus
   // shares, drives with their free space and eject or mount, Recent and
   // the Trash. Folders take drops.
   component Sidebar: Item {
@@ -6320,12 +6608,13 @@ Panel {
                 elide: Text.ElideRight
               }
 
-              // The shortcut, or the tick of a setting that is on.
+              // The shortcut, as typing to jump has it, or the tick of a
+              // setting that is on.
               Text {
                 id: menuShortcut
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
-                text: menuItem.modelData.checked ? "✓" : menuItem.modelData.shortcut || ""
+                text: menuItem.modelData.checked ? "✓" : root.typeToJump ? Model.altKey(menuItem.modelData.shortcut || "") : menuItem.modelData.shortcut || ""
                 color: menuLayer.foreground
                 opacity: menuItem.modelData.checked ? 1 : 0.45
                 font.family: root.fontFamily
@@ -6388,7 +6677,7 @@ Panel {
       rowSpacing: Style.space(3)
 
       Repeater {
-        model: Model.KEYS
+        model: Model.keySheet(root.typeToJump)
 
         Row {
           required property var modelData
@@ -6792,8 +7081,8 @@ Panel {
     // Without the item on screen (a folder still being read) the card only
     // fades.
     function startFrom(rect) {
-      lookFromItem = rect !== null && rect.width > 0 && lookBox.width > 0
-      lookFrom = lookFromItem ? rect : Qt.rect(lookBox.x, lookBox.y, lookBox.width, lookBox.height)
+      lookFromItem = rect !== null && rect.width > 0 && lookSpot.width > 0
+      lookFrom = lookFromItem ? rect : Qt.rect(lookSpot.x, lookSpot.y, lookSpot.width, lookSpot.height)
     }
 
     function step(direction) {
@@ -6965,24 +7254,48 @@ Panel {
       MouseArea { anchors.fill: parent; enabled: root.lookOpen; onClicked: root.closeLook() }
     }
 
-    BorderSurface {
-      id: lookBox
+    // Where the card ends up.
+    Item {
+      id: lookSpot
       anchors.fill: parent
       anchors.margins: Style.space(14)
+    }
+
+    // The card grows out of the row as a window onto it rather than scaled:
+    // its contents stay at their size where they end up and show as the
+    // edges pass them, so nothing is squeezed on the way, and the edge stays
+    // one line wide all round. It comes in over the first third, so the row
+    // does not blank out under it, and leaves the same way.
+    Rectangle {
+      id: lookWindow
+      x: lookSpot.x + (lookLayer.lookFrom.x - lookSpot.x) * (1 - lookLayer.lookShown)
+      y: lookSpot.y + (lookLayer.lookFrom.y - lookSpot.y) * (1 - lookLayer.lookShown)
+      width: lookSpot.width + (lookLayer.lookFrom.width - lookSpot.width) * (1 - lookLayer.lookShown)
+      height: lookSpot.height + (lookLayer.lookFrom.height - lookSpot.height) * (1 - lookLayer.lookShown)
       color: lookLayer.background
-      borderSpec: Border.flat(Color.accent, Style.normalBorderWidth)
-      padding: Style.space(10)
-      opacity: lookLayer.lookFromItem ? 1 : lookLayer.lookShown
-      transform: [
-        Scale {
-          xScale: lookBox.width > 0 ? lookLayer.lookFrom.width / lookBox.width + (1 - lookLayer.lookFrom.width / lookBox.width) * lookLayer.lookShown : 1
-          yScale: lookBox.height > 0 ? lookLayer.lookFrom.height / lookBox.height + (1 - lookLayer.lookFrom.height / lookBox.height) * lookLayer.lookShown : 1
-        },
-        Translate {
-          x: (lookLayer.lookFrom.x - lookBox.x) * (1 - lookLayer.lookShown)
-          y: (lookLayer.lookFrom.y - lookBox.y) * (1 - lookLayer.lookShown)
-        }
-      ]
+      clip: true
+      opacity: lookLayer.lookFromItem ? Math.min(1, lookLayer.lookShown / 0.35) : lookLayer.lookShown
+
+      Rectangle {
+        anchors.fill: parent
+        z: 1
+        color: "transparent"
+        border.color: Color.accent
+        border.width: Style.normalBorderWidth
+      }
+    }
+
+    BorderSurface {
+      id: lookBox
+      parent: lookWindow
+      x: lookSpot.x - lookWindow.x
+      y: lookSpot.y - lookWindow.y
+      width: lookSpot.width
+      height: lookSpot.height
+      color: lookLayer.background
+      // The edge is the window's; the padding keeps the contents where it
+      // would have put them.
+      padding: Style.space(10) + Style.normalBorderWidth
 
       MouseArea { anchors.fill: parent; enabled: root.lookOpen }
 
@@ -7071,17 +7384,63 @@ Panel {
 
           Image {
             id: lookPage
+            // As in the preview pane: the file on screen, kept while another
+            // of its pages is read.
+            property string shownSource: ""
+            property double askedAt: 0
+            property bool quick: false
+            property real readIn: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source)) ? 1 : 0
+            Behavior on readIn { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
+            property real turnedIn: 1
             anchors.fill: parent
-            visible: status === Image.Ready
-            opacity: status === Image.Ready ? 1 : 0
-            Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
+            visible: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source))
+            opacity: readIn * turnedIn
             source: lookLayer.kind === "pdf" && lookLayer.ready ? Model.fileUrl(lookLayer.sourcePath) : ""
             currentFrame: Math.min(root.previewPage, Math.max(0, frameCount - 1))
             sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
             sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
             fillMode: Image.PreserveAspectFit
             asynchronous: true
+            retainWhileLoading: true
+            // As in the preview pane: read again, the count is taken again,
+            // and a new page fades in as the copy of the old one fades out,
+            // unless pages come faster than that or the file changes.
+            onStatusChanged: {
+              var same = shownSource !== "" && String(source) === shownSource
+              if (status === Image.Loading && same) {
+                quick = lookFade.running || Date.now() - askedAt < lookFade.duration
+                askedAt = Date.now()
+              }
+              if (status === Image.Ready && same && lookBefore.visible && !quick) lookFade.restart()
+              else lookFade.complete()
+              if (status === Image.Ready) shownSource = String(source)
+              else if (status !== Image.Loading || !same) shownSource = ""
+              if (status === Image.Ready && lookLayer.kind === "pdf") root.previewPages = frameCount
+            }
             onFrameCountChanged: if (lookLayer.kind === "pdf") root.previewPages = frameCount
+          }
+
+          // As in the preview pane: the page drawn through a copy of it,
+          // held as the next is read and faded out as that one fades in.
+          ShaderEffectSource {
+            id: lookBefore
+            anchors.fill: parent
+            sourceItem: lookPage
+            visible: lookPage.visible && lookPage.frameCount > 1
+            live: !lookFade.running
+            hideSource: visible && !lookFade.running
+            opacity: lookFade.running ? 1 - lookPage.opacity : lookPage.opacity
+          }
+
+          NumberAnimation {
+            id: lookFade
+            target: lookPage
+            property: "turnedIn"
+            from: 0
+            to: 1
+            duration: Style.duration(160)
+            easing.type: Easing.Bezier
+            easing.bezierCurve: Style.easeOut
           }
 
           SizedImage {
@@ -7420,7 +7779,7 @@ Panel {
         Text {
           width: parent.width
           textFormat: Text.StyledText
-          text: Model.lookHints(lookLayer.kind).map(function(h) { return "<b>" + h.key + "</b> " + h.label }).join("   ")
+          text: Model.hintLine(Model.lookHints(lookLayer.kind))
           color: lookLayer.foreground
           opacity: 0.45
           font.family: root.fontFamily

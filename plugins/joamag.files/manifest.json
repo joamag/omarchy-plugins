@@ -21,6 +21,8 @@
     "defaults": {
       "showHidden": false,
       "showPreview": false,
+      "showPlaces": true,
+      "typeToJump": false,
       "sortKey": "name",
       "sortDescending": false,
       "columnWidth": 190,
@@ -48,6 +50,18 @@
         "defaultValue": false
       },
       {
+        "key": "showPlaces",
+        "type": "boolean",
+        "label": "Show the places sidebar",
+        "defaultValue": true
+      },
+      {
+        "key": "typeToJump",
+        "type": "boolean",
+        "label": "Type a name to jump to it, with Alt for the letter keys",
+        "defaultValue": false
+      },
+      {
         "key": "sortKey",
         "type": "select",
         "label": "Sort by",
@@ -72,7 +86,7 @@
       {
         "key": "sidebarWidth",
         "type": "integer",
-        "label": "Sidebar width in the window",
+        "label": "Width of the places sidebar",
         "min": 150,
         "max": 360,
         "step": 10,

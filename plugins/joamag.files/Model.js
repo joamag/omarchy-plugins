@@ -43,8 +43,15 @@ var GLYPHS = {
   removable: "󱊞",
   eject: "󰇪",
   hiddenShown: "󰈈",
-  hiddenHidden: "󰈉"
+  hiddenHidden: "󰈉",
+  placesShown: "",
+  placesHidden: "",
+  typeToJump: "󰌌",
+  branch: "󰘬"
 }
+// The mark a changed row carries in a repository, by gitKind, as VS Code's
+// Explorer shows them; a folder holding changes gets a dot.
+var GIT_LETTERS = { modified: "M", added: "A", renamed: "R", untracked: "U", conflict: "C", changed: "●" }
 
 var EXTENSIONS = {
   png: "image", jpg: "image", jpeg: "image", gif: "image", webp: "image", bmp: "image", svg: "image", avif: "image", heic: "image", tif: "image", tiff: "image", ico: "image",
@@ -1030,7 +1037,7 @@ function padNumber(n) {
 // sorts after every padded run, by its length first.
 function naturalKey(text) {
   return String(text || "").toLowerCase().replace(/\d+/g, function(digits) {
-    var d = digits.replace(/^0+(?=\d)/, "")
+    var d = digits.length > 1 && digits.charAt(0) === "0" ? digits.replace(/^0+(?=\d)/, "") : digits
     if (d.length <= ZEROS.length) return ZEROS.slice(d.length) + d
     return ":" + ("000" + d.length).slice(-3) + d
   })
@@ -1382,6 +1389,26 @@ function typeAheadIndex(list, prefix, from) {
   return hit
 }
 
+// Typing to jump, whether a key's text starts a name: an ASCII letter or
+// digit, or any character past ASCII, which no shortcut takes, one past the
+// BMP too, as Qt's engine has no Unicode classes to tell letters by; ASCII
+// punctuation, a space, an invisible mark, a control, half a character or a
+// key with no text does not.
+function startsName(text) {
+  var t = String(text || "")
+  if (t.length === 2) return /^[\ud800-\udbff][\udc00-\udfff]$/.test(t)
+  return t.length === 1 && (/[0-9A-Za-z]/.test(t) || (t > " " && !/[\s­​-‏‪-‮⁠-⁯\ud800-\udfff]/.test(t)))
+}
+
+// The letter or digit a key stands for with Alt held, which may leave the
+// key's text out: Qt names those keys by their ASCII capitals and digits.
+// Shift gives the capital; "" for any other key.
+function altChar(key, shift) {
+  if (key >= 0x41 && key <= 0x5a) return String.fromCharCode(shift ? key : key + 32)
+  if (key >= 0x30 && key <= 0x39) return String.fromCharCode(key)
+  return ""
+}
+
 // ---------- Wheel ----------
 
 // Wheel turns into whole rows: a notch (120) is PER rows, and a touchpad's
@@ -1641,6 +1668,80 @@ function parseFree(raw) {
   return { avail: NaN, size: NaN }
 }
 
+// What a git status --porcelain=v2 XY code means for a row: a conflict, a
+// file git does not track yet, one added or renamed (or copied), and any
+// other change. Staged or not looks the same, as in VS Code.
+function gitKind(xy) {
+  var code = String(xy || "")
+  if (code === "") return ""
+  if (code === "??") return "untracked"
+  if (code.indexOf("U") >= 0 || code === "AA" || code === "DD") return "conflict"
+  if (code.indexOf("A") >= 0) return "added"
+  if (code.indexOf("R") >= 0 || code.indexOf("C") >= 0) return "renamed"
+  return "modified"
+}
+
+// files.sh git: the repository's branch, commit, how far it is from its
+// upstream and top folder (last, as a tab in it would split it), and its
+// changes. count is all of them, listed the ones files.sh listed, which
+// may be fewer, and marked the listed ones that mark a row, which those
+// outside a link's top do not; marks holds each changed path's gitKind and
+// "changed" for the folders above one, below the top; newDirs the untracked
+// folders git lists whole, each ending in "/". root is "" outside a
+// repository.
+function parseGit(raw) {
+  var out = { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, listed: 0, marked: 0, marks: {}, newDirs: [] }
+  var changes = []
+  var lines = String(raw || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var parts = lines[i].split("\t")
+    if (parts[0] === "repo" && parts.length >= 6 && parts.slice(5).join("\t") !== "") {
+      out.root = parts.slice(5).join("\t")
+      out.branch = parts[1]
+      out.commit = parts[2]
+      out.ahead = num(parts[3]) || 0
+      out.behind = num(parts[4]) || 0
+    } else if (parts[0] === "changes") {
+      out.count = num(parts[1]) || 0
+    } else if (parts[0] === "change" && parts.length >= 3 && parts[2] !== "") {
+      changes.push(parts)
+    }
+  }
+  if (out.root === "") return out
+  out.listed = changes.length
+  for (var j = 0; j < changes.length; j++) {
+    var path = changes[j].slice(2).join("\t")
+    if (path.charAt(path.length - 1) === "/") {
+      out.newDirs.push(path)
+      path = path.slice(0, -1)
+      // One holding the top marks every row.
+      if (path === out.root) out.marked++
+    }
+    if (!isUnder(path, out.root) || path === out.root) continue
+    out.marked++
+    out.marks[path] = gitKind(changes[j][1])
+    // The folders above were marked by an earlier change below them.
+    for (var up = parentPath(path); up !== out.root && up !== ""; up = parentPath(up)) {
+      var mark = ownValue(out.marks, up)
+      if (mark === "changed") break
+      if (mark === undefined) out.marks[up] = "changed"
+    }
+  }
+  return out
+}
+
+// A row's mark in GIT: its own change, "untracked" inside a folder git
+// does not track, "changed" for a folder holding changes, or "".
+function gitMark(git, path) {
+  if (!git || !path) return ""
+  var mark = ownValue(git.marks, path)
+  if (mark !== undefined) return mark
+  for (var i = 0; i < git.newDirs.length; i++) {
+    if (path.indexOf(git.newDirs[i]) === 0) return "untracked"
+  }
+  return ""
+}
+
 // Everything an action prints, line by line: errors, finished transfers and
 // renames, trashed and restored items, created files, mounts, the progress
 // figures of a long copy, and a cancel that kept what it wrote.
@@ -1679,6 +1780,37 @@ function statusText(list, selected, deep, where) {
   return text
 }
 
+// The line above the count: the item under the cursor by its full path, the
+// folder it is in apart from its name, or the folder on screen when nothing
+// is. A trashed item shows where it came from; inside an archive the
+// archive's own path leads. Recent and the Trash themselves have no path.
+function pathLine(entry, location) {
+  var path = entry && entry.path ? (entry.trashName ? entry.origin : entry.path) : String(location || "")
+  if (path === "" || path === RECENT || path === TRASH) return { dir: "", name: "" }
+  var full = prettyPath(path, "")
+  var inside = splitArchive(path)
+  var name = baseName(inside ? (inside.inner !== "" ? inside.inner : inside.archive) : path)
+  return { dir: full.slice(0, full.length - name.length), name: name }
+}
+
+// The status line's repository part: the branch, or the commit a detached
+// head is at, and how many commits it is ahead of and behind its upstream.
+function gitBranch(git) {
+  if (!git || git.root === "") return ""
+  var text = git.branch !== "" ? git.branch : "detached" + (git.commit !== "" ? " at " + git.commit : "")
+  if (git.ahead > 0) text += " ↑" + git.ahead
+  if (git.behind > 0) text += " ↓" + git.behind
+  return GLYPHS.branch + " " + text
+}
+
+// The status line's count of changes, and how many of them carry a mark
+// when there are more than files.sh lists.
+function gitChanges(git) {
+  if (!git || git.count <= 0) return ""
+  var text = plural(git.count, "change")
+  return git.listed < git.count ? text + ", " + git.marked + " marked" : text
+}
+
 function emptyText(path, query, deep, where) {
   if (query) return "Nothing named “" + query + "” " + (deep ? "below " + where : "here")
   if (path === TRASH) return "Trash is empty"
@@ -1693,8 +1825,24 @@ function tooltip(tabs, active, label) {
   return text
 }
 
-function hints(mode) {
-  return HINTS[mode] || HINTS.browse
+// A key as typing to jump has it: letters and digits type a name, so a
+// shortcut on one (j, E, j/k, 1-9) takes Alt; any other key stays.
+function altKey(key) {
+  return /^([A-Za-z](\/[A-Za-z])*|1-9)$/.test(key) ? "Alt+" + key : key
+}
+
+// The hint line for MODE; typing to jump, the letters take Alt, and f's
+// find is the typing itself.
+function hints(mode, typeToJump) {
+  var list = HINTS[mode] || HINTS.browse
+  if (!typeToJump) return list
+  return list.map(function(h) { return { key: h.key === "f" ? "type" : altKey(h.key), label: h.label } })
+}
+
+// The `?` sheet, its keys as typing to jump has them when it is on.
+function keySheet(typeToJump) {
+  if (!typeToJump) return KEYS
+  return KEYS.map(function(row) { return [row[0] === "f" ? "Type  Alt+f" : row[0].split(" ").map(altKey).join(" "), row[1]] })
 }
 
 // The large preview's hint line, by what it shows.
@@ -1704,6 +1852,15 @@ function lookHints(kind) {
   if (kind === "video" || kind === "audio") out.push({ key: "p", label: "play / pause" })
   if (kind !== "dir") out.push({ key: "o", label: "open with" })
   return out
+}
+
+// A hint line as styled text: each key in bold before what it does. The
+// < > of the PDF pages would read as markup, so &, < and > are spelled out.
+function hintLine(hints) {
+  function plain(text) {
+    return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+  }
+  return hints.map(function(h) { return "<b>" + plain(h.key) + "</b> " + plain(h.label) }).join("   ")
 }
 
 // Where a menu goes in an area: its corner at the pointer, or its right
@@ -1752,10 +1909,14 @@ function itemMenu(entry, count, clipboard, bookmarked) {
 }
 
 // Right click on empty space, and the header's ⋮ button; with SETTINGS,
-// the widget's Settings last, which a dialog on screen leaves out.
-function folderMenu(path, clipboard, showHidden, sortKey, bookmarked, settings) {
+// the widget's Settings last, which a dialog on screen leaves out. The
+// places sidebar is shown or hidden, and typing to jump ticked on and off,
+// from any folder, the Trash included.
+function folderMenu(path, clipboard, showHidden, showPlaces, typeToJump, sortKey, bookmarked, settings) {
   var tail = settings ? [{ id: "settings", label: "Settings", icon: "󰒓" }] : []
-  if (path === TRASH) return [{ id: "emptytrash", label: "Empty Trash", icon: "󰆴", danger: true }].concat(tail)
+  var places = { id: "places", label: showPlaces ? "Hide places" : "Show places", icon: showPlaces ? GLYPHS.placesHidden : GLYPHS.placesShown }
+  var typing = { id: "typetojump", label: "Type to jump", icon: GLYPHS.typeToJump, checked: !!typeToJump }
+  if (path === TRASH) return [{ id: "emptytrash", label: "Empty Trash", icon: "󰆴", danger: true }, places, typing].concat(tail)
   var items = []
   if (isArchiveLocation(path)) items.push({ id: "extractall", label: "Extract the archive here", icon: "󰇚", shortcut: "E" })
   if (!isVirtual(path)) {
@@ -1765,6 +1926,8 @@ function folderMenu(path, clipboard, showHidden, sortKey, bookmarked, settings) 
   }
   items.push({ id: "selectall", label: "Select all", icon: "󰄬", shortcut: "Ctrl+A" })
   items.push({ id: "hidden", label: showHidden ? "Hide hidden files" : "Show hidden files", icon: showHidden ? GLYPHS.hiddenHidden : GLYPHS.hiddenShown, shortcut: "Ctrl+H" })
+  items.push(places)
+  items.push(typing)
   for (var i = 0; i < SORT_KEYS.length; i++) items.push({ id: "sort:" + SORT_KEYS[i].key, label: "Sort by " + SORT_KEYS[i].label.toLowerCase() + (sortKey === SORT_KEYS[i].key ? "  ✓" : ""), icon: "󰒺" })
   if (!isVirtual(path)) {
     items.push({ id: "bookmark", label: bookmarked ? "Remove bookmark" : "Bookmark this folder", icon: "󰃀", shortcut: "Ctrl+D" })
