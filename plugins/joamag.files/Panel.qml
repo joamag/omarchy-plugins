@@ -4223,7 +4223,7 @@ Panel {
 
       // Room below the last row however long the folder, as Finder keeps,
       // so there is always empty space for the folder's own menu.
-      footer: Item { width: list.width; height: listPane.rowHeight }
+      footer: Item { width: list.width; height: Math.round(listPane.rowHeight * 0.7) }
 
       // Empty space below the rows: click clears the selection, a drag
       // draws a selection band, right click opens the folder menu.
@@ -5093,7 +5093,7 @@ Panel {
             }
 
             // Room below the last row, as in the list.
-            footer: Item { width: currentColumn.width; height: columnsPane.rowHeight }
+            footer: Item { width: currentColumn.width; height: Math.round(columnsPane.rowHeight * 0.7) }
 
             // Empty space below the rows: click clears the selection, a
             // drag draws a selection band, right click opens the folder
