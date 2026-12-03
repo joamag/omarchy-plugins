@@ -2017,9 +2017,11 @@ describe("parseGit", () => {
     assert.equal(git.commit, "abc1234")
     assert.equal(git.ahead, 2)
     assert.equal(git.behind, 1)
-    // The total counts every change, the listed ones may be fewer.
+    // The total counts every change, the listed ones may be fewer, and the
+    // ones marking a row fewer still: not one outside the top, nor the top.
     assert.equal(git.count, 12)
     assert.equal(git.listed, 10)
+    assert.equal(git.marked, 8)
   })
 
   it("marks each change and the folders above it, below the top", () => {
@@ -2060,7 +2062,7 @@ describe("parseGit", () => {
 
   it("is empty outside a repository", () => {
     const none = Model.parseGit("")
-    assert.deepEqual(none, { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, listed: 0, marks: {}, newDirs: [] })
+    assert.deepEqual(none, { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, listed: 0, marked: 0, marks: {}, newDirs: [] })
     // Changes without the repository line are not trusted.
     assert.deepEqual(Model.parseGit(`change\t.M\t${REPO}/a\n`).marks, {})
     assert.equal(Model.parseGit(`change\t.M\t${REPO}/a\n`).listed, 0)
@@ -2207,11 +2209,15 @@ describe("gitBranch", () => {
 describe("gitChanges", () => {
   it("counts the changes, and the marked ones when some were not listed", () => {
     const git = Model.parseGit(GIT)
-    assert.equal(Model.gitChanges(git), "12 changes, 10 marked")
-    assert.equal(Model.gitChanges({ ...git, count: 7, listed: 7 }), "7 changes")
-    assert.equal(Model.gitChanges({ ...git, count: 1, listed: 1 }), "1 change")
-    assert.equal(Model.gitChanges({ ...git, count: 5001, listed: 5000 }), "5001 changes, 5000 marked")
-    assert.equal(Model.gitChanges({ ...git, count: 2, listed: 0 }), "2 changes, 0 marked")
+    assert.equal(Model.gitChanges(git), "12 changes, 8 marked")
+    assert.equal(Model.gitChanges({ ...git, count: 7, listed: 7, marked: 7 }), "7 changes")
+    assert.equal(Model.gitChanges({ ...git, count: 1, listed: 1, marked: 1 }), "1 change")
+    assert.equal(Model.gitChanges({ ...git, count: 5001, listed: 5000, marked: 5000 }), "5001 changes, 5000 marked")
+    assert.equal(Model.gitChanges({ ...git, count: 2, listed: 0, marked: 0 }), "2 changes, 0 marked")
+    // Through a link, the listed changes outside its top mark no row; all
+    // listed, the figure stays out.
+    assert.equal(Model.gitChanges({ ...git, count: 5001, listed: 5000, marked: 120 }), "5001 changes, 120 marked")
+    assert.equal(Model.gitChanges({ ...git, count: 7, listed: 7, marked: 2 }), "7 changes")
   })
 
   it("is empty with no changes or outside a repository", () => {
@@ -2898,6 +2904,8 @@ esac`)
     for (const top of [link, path.join(dir, "code")]) {
       const parsed = Model.parseGit(s.run(["git", path.join(top, "app")]).stdout)
       assert.deepEqual([parsed.root, parsed.branch, parsed.count], [top, "main", 3])
+      // The changes outside it are counted and listed, but mark no row.
+      assert.deepEqual([parsed.listed, parsed.marked], [3, 1])
       assert.deepEqual(Object.entries(parsed.marks).sort(), [[`${top}/app`, "changed"], [`${top}/app/main.js`, "modified"]])
     }
     // An untracked folder holding the link holds all that is below it.
@@ -2906,6 +2914,7 @@ esac`)
     const parsed = Model.parseGit(s.run(["git", path.join(s.home, "deep")]).stdout)
     assert.equal(parsed.root, path.join(s.home, "deep"))
     assert.equal(Model.gitMark(parsed, path.join(s.home, "deep", "a.txt")), "untracked")
+    assert.deepEqual([parsed.listed, parsed.marked], [4, 1])
   })
 
   it("leaves out a name holding a line break, but counts it", (t) => {

@@ -1683,12 +1683,14 @@ function gitKind(xy) {
 
 // files.sh git: the repository's branch, commit, how far it is from its
 // upstream and top folder (last, as a tab in it would split it), and its
-// changes. count is all of them and listed the ones files.sh listed, which
-// may be fewer; marks holds each changed path's gitKind and "changed" for
-// the folders above one, below the top; newDirs the untracked folders git
-// lists whole, each ending in "/". root is "" outside a repository.
+// changes. count is all of them, listed the ones files.sh listed, which
+// may be fewer, and marked the listed ones that mark a row, which those
+// outside a link's top do not; marks holds each changed path's gitKind and
+// "changed" for the folders above one, below the top; newDirs the untracked
+// folders git lists whole, each ending in "/". root is "" outside a
+// repository.
 function parseGit(raw) {
-  var out = { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, listed: 0, marks: {}, newDirs: [] }
+  var out = { root: "", branch: "", commit: "", ahead: 0, behind: 0, count: 0, listed: 0, marked: 0, marks: {}, newDirs: [] }
   var changes = []
   var lines = String(raw || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
@@ -1712,8 +1714,11 @@ function parseGit(raw) {
     if (path.charAt(path.length - 1) === "/") {
       out.newDirs.push(path)
       path = path.slice(0, -1)
+      // One holding the top marks every row.
+      if (path === out.root) out.marked++
     }
     if (!isUnder(path, out.root) || path === out.root) continue
+    out.marked++
     out.marks[path] = gitKind(changes[j][1])
     // The folders above were marked by an earlier change below them.
     for (var up = parentPath(path); up !== out.root && up !== ""; up = parentPath(up)) {
@@ -1803,7 +1808,7 @@ function gitBranch(git) {
 function gitChanges(git) {
   if (!git || git.count <= 0) return ""
   var text = plural(git.count, "change")
-  return git.listed < git.count ? text + ", " + git.listed + " marked" : text
+  return git.listed < git.count ? text + ", " + git.marked + " marked" : text
 }
 
 function emptyText(path, query, deep, where) {
