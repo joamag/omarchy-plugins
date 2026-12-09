@@ -501,6 +501,13 @@ describe("screenoff.sh", () => {
     assert.equal(result.stdout, "error\thyprctl: no socket\n")
   })
 
+  it("reports a failure that prints far more than a pipe holds by its first line", (t) => {
+    const { run } = setup(t, { "omarchy-brightness-display": "echo; echo 'ddcutil: bus busy' >&2; seq 100000; exit 1" })
+    const result = run(["off"])
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout, "error\tddcutil: bus busy\n")
+  })
+
   it("describes a silent failure by its exit status", (t) => {
     const { run } = setup(t, { "omarchy-brightness-display": "exit 3" })
     const result = run(["off"])

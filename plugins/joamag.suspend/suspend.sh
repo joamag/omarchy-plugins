@@ -63,6 +63,6 @@ if [[ $output == *"is logged in on"* ]]; then
   exit 0
 fi
 
-message=$(printf '%s\n' "$output" | grep -m1 . || true)
+message=$(grep -m1 . <<<"$output" || true)
 printf 'error\t%s\n' "${message:-systemctl suspend exited $status}"
 exit 1

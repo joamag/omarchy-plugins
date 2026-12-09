@@ -43,7 +43,7 @@ run() {
   output=$("$@" 2>&1)
   status=$?
   (( status == 0 )) && return 0
-  message=$(printf '%s\n' "$output" | grep -m1 . || true)
+  message=$(grep -m1 . <<<"$output" || true)
   fail "${message:-$* exited $status}"
 }
 
