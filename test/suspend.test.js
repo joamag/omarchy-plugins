@@ -438,6 +438,13 @@ describe("suspend.sh", () => {
     assert.equal(result.stdout, "error\tFailed to suspend system via logind: Access denied\n")
   })
 
+  it("surfaces a failure by its first line, past blank ones and far more than a pipe holds", (t) => {
+    const { run } = setup(t, { systemctl: "echo; echo 'Failed to suspend system via logind: Access denied' >&2; seq 100000; exit 1" })
+    const result = run()
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout, "error\tFailed to suspend system via logind: Access denied\n")
+  })
+
   it("describes a silent systemctl failure by its exit status", (t) => {
     const { run } = setup(t, { systemctl: "exit 3" })
     const result = run()

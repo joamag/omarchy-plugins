@@ -161,7 +161,9 @@ ramp_set() {
 }
 
 ramp_running() {
-  busctl --user list 2>/dev/null | grep -q "^${RAMP_BUS}[[:space:]]"
+  # Not piped: grep stops at the daemon's name, and busctl, cut off while
+  # still listing, would fail the pipeline under pipefail.
+  grep -q "^${RAMP_BUS}[[:space:]]" < <(busctl --user list 2>/dev/null)
 }
 
 ramp_spawn() {

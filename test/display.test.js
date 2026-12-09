@@ -431,8 +431,9 @@ describe("display.sh", () => {
 
   // A machine where the monitor answers DDC/CI and the ramp daemon is up. The
   // contrast maximum is 60 rather than 100 so the percent conversion is
-  // actually exercised in both directions.
-  function fakeMachine(t, { ddc = true, ramp = true, rampCanStart = false } = {}) {
+  // actually exercised in both directions. A crowded bus lists far more
+  // names after the daemon's than a pipe holds.
+  function fakeMachine(t, { ddc = true, ramp = true, rampCanStart = false, crowded = false } = {}) {
     const dir = tmpdir(t)
     const log = path.join(dir, "calls.log")
     const state = path.join(dir, "ramp")
@@ -457,7 +458,11 @@ esac`)
     fakeCommand(dir, "busctl", `
 printf '%s\\n' "busctl $*" >> "${log}"
 case "\${2:-}" in
-  list) [[ -f "${state}/up" ]] && printf 'rs.wl-gammarelay 1234 wl-gammarelay-r joamag :1.1 user@1000.service - -\\n'; exit 0 ;;
+  list)
+    [[ -f "${state}/up" ]] && printf 'rs.wl-gammarelay 1234 wl-gammarelay-r joamag :1.1 user@1000.service - -\\n'
+    ${crowded ? `for (( i = 2; i < 5000; i++ )); do printf 'xyz.example.Service%d %d example joamag :1.%d user@1000.service - -\\n' "$i" "$i" "$i"; done` : ""}
+    exit 0
+    ;;
   get-property)
     [[ -f "${state}/up" ]] || exit 1
     case "\${6:-}" in
@@ -630,6 +635,15 @@ esac`)
     // The whole point of the probe: it must be cheap enough to run on a timer
     // while the popup is closed, which means no exchange with the monitor.
     assert.ok(!/ddcutil/.test(calls(m)), calls(m))
+  })
+
+  it("finds the ramp daemon on a crowded bus", (t) => {
+    // The daemon's name is found long before busctl is done listing, and
+    // busctl must not be cut off then and taken for a daemon that is down.
+    const m = fakeMachine(t, { crowded: true })
+    const parsed = Model.parseSnapshot(run(m, ["ramp"]).stdout)
+    assert.equal(parsed.gamma, 1)
+    assert.equal(parsed.temperature, 6500)
   })
 
   it("says nothing at all when the ramp daemon is down, and starts none", (t) => {
