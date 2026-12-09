@@ -2963,7 +2963,8 @@ Panel {
     }
 
     // A new folder slides in from the side it comes from and fades in, or,
-    // with another tab, only fades in. The columns slide on their own.
+    // with another tab, only fades in, the list's column heads staying put.
+    // The columns slide on their own.
     function slideIn(direction) {
       if (!active || (direction !== 0 && views.shownKey === "columns")) return
       arriveShift.from = Style.space(24) * direction
@@ -3227,7 +3228,6 @@ Panel {
             Item {
               id: views
               anchors.fill: parent
-              transform: Translate { id: viewsShift }
 
               // The view on screen: the list stands in for the columns
               // outside folders and in search results.
@@ -3237,6 +3237,11 @@ Panel {
               property string lastKey: ""
               property real incoming: 1
               property real outgoing: 0
+              // A folder arriving: its files and folders shift in from the
+              // side and fade in. The list's column heads stay put, so only
+              // its rows take them; the grid and columns take them whole.
+              property real arriveX: 0
+              property real arriveOpacity: 1
 
               function alpha(key) {
                 return key === shownKey ? incoming : (key === goneKey ? outgoing : 0)
@@ -3260,8 +3265,8 @@ Panel {
 
               ParallelAnimation {
                 id: arriveRun
-                NumberAnimation { id: arriveShift; target: viewsShift; property: "x"; to: 0; easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
-                NumberAnimation { id: arriveFade; target: views; property: "opacity"; from: 0; to: 1; easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+                NumberAnimation { id: arriveShift; target: views; property: "arriveX"; to: 0; easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+                NumberAnimation { id: arriveFade; target: views; property: "arriveOpacity"; from: 0; to: 1; easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
               }
 
               ListPane {
@@ -3273,13 +3278,16 @@ Panel {
                 foreground: viewRoot.foreground
                 rowHeight: viewRoot.rowHeight
                 shown: visible && viewRoot.active
+                arriveX: views.arriveX
+                arriveOpacity: views.arriveOpacity
               }
 
               GridPane {
                 id: gridView
                 anchors.fill: parent
                 visible: views.shownKey === "grid" || views.goneKey === "grid"
-                opacity: views.alpha("grid")
+                opacity: views.alpha("grid") * views.arriveOpacity
+                transform: Translate { x: views.arriveX }
                 enabled: views.shownKey === "grid"
                 foreground: viewRoot.foreground
                 shown: visible && viewRoot.active
@@ -3289,7 +3297,8 @@ Panel {
                 id: columnsView
                 anchors.fill: parent
                 visible: views.shownKey === "columns" || views.goneKey === "columns"
-                opacity: views.alpha("columns")
+                opacity: views.alpha("columns") * views.arriveOpacity
+                transform: Translate { x: views.arriveX }
                 enabled: views.shownKey === "columns"
                 foreground: viewRoot.foreground
                 background: viewRoot.background
@@ -4098,6 +4107,10 @@ Panel {
     required property color foreground
     required property real rowHeight
     required property bool shown
+    // A folder arriving shifts and fades in the rows, under column heads
+    // that stay put.
+    property real arriveX: 0
+    property real arriveOpacity: 1
 
     readonly property bool showWhere: root.inTrash || root.inRecent || root.deep
     readonly property real sizeWidth: Style.space(74)
@@ -4158,6 +4171,8 @@ Panel {
       anchors.right: parent.right
       anchors.bottom: parent.bottom
       clip: true
+      opacity: listPane.arriveOpacity
+      transform: Translate { x: listPane.arriveX }
       interactive: false
       boundsBehavior: Flickable.StopAtBounds
       model: listPane.shown ? root.entries.length : 0
