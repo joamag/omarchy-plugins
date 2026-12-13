@@ -166,6 +166,9 @@ Panel {
   // What files.sh last applied of each integration (Model.INTEGRATIONS):
   // on, off, or nothing yet this start.
   property var applied: ({})
+  // The bar hands the widget its settings once it is built, after
+  // Component.onCompleted: read before that, every setting is off.
+  property bool settingsIn: false
   // An app's Open or Save dialog on screen (Model.chooserRequest), the ones
   // waiting for it, and what it borrowed from the widget: its tabs, given
   // back when the dialog ends.
@@ -564,7 +567,7 @@ Panel {
   // launcher while that one is; each goes back when turned off. One run of
   // files.sh at a time; the last word wins.
   function syncIntegrations() {
-    if (integrationProc.running) return
+    if (!settingsIn || integrationProc.running) return
     var next = Model.nextIntegration({ "default": defaultManager, chooser: fileChooser, launcher: launcherEntry }, applied)
     if (!next) return
     var done = Object.assign({}, applied)
@@ -572,6 +575,17 @@ Panel {
     applied = done
     integrationProc.command = [root.scriptPath, next.name, next.state]
     integrationProc.running = true
+  }
+
+  // Once the settings are in: the integrations applied again at every
+  // start, so the services run from then and the settings win over
+  // shell.json edited by hand; off with nothing set up changes nothing.
+  // Then the dialogs the shell showed before it started again, still waited
+  // on.
+  function settingsArrived() {
+    settingsIn = true
+    syncIntegrations()
+    if (fileChooser) Util.execArgv([root.scriptPath, "resend"])
   }
 
   function saveTabs() {
@@ -1950,6 +1964,21 @@ Panel {
     toastTimer.restart()
   }
 
+  // A dialog has the view: what would open the popup brings the dialog to
+  // the front instead, and the popup never shows.
+  function open() {
+    if (chooser) {
+      raiseWindow()
+      return
+    }
+    root.controller.show()
+  }
+
+  function toggle() {
+    if (root.opened) root.close()
+    else root.open()
+  }
+
   // Out of the bar into a window Hyprland can move, resize and tile, with
   // the same tabs; and back.
   // While a dialog is on, the window is the dialog's: it comes to the front
@@ -1989,7 +2018,14 @@ Panel {
 
   // The window to the front, on whichever workspace it is. Found by its
   // title, before it changes with the next folder.
+  // A dialog's window shows again instead, floated on the workspace on
+  // screen: Hyprland can lose it (a surface that failed) while the app still
+  // waits, and a window that is gone cannot be raised.
   function raiseWindow() {
+    if (chooser) {
+      remapWindow(true)
+      return
+    }
     var list = Hyprland.toplevels.values
     for (var i = 0; i < list.length; i++) {
       if (list[i].title !== window.title) continue
@@ -2403,27 +2439,20 @@ Panel {
   Component.onCompleted: {
     loadTabs()
     refreshPlaces()
-    // Applied again at every start, so the services run from then and the
-    // settings win over shell.json edited by hand; off with nothing set up
-    // changes nothing.
-    syncIntegrations()
-    // Dialogs the shell showed before it started again, still waited on.
-    if (fileChooser) Util.execArgv([root.scriptPath, "resend"])
   }
 
-  onSettingsChanged: loadTabs()
+  // The first settings from the bar: the start goes on once every setting
+  // read from them has followed.
+  onSettingsChanged: {
+    loadTabs()
+    if (!settingsIn) Qt.callLater(root.settingsArrived)
+  }
 
   onDefaultManagerChanged: syncIntegrations()
   onFileChooserChanged: syncIntegrations()
   onLauncherEntryChanged: syncIntegrations()
 
   onOpenedChanged: {
-    // A dialog has the view: it comes to the front instead.
-    if (opened && chooser) {
-      root.close()
-      raiseWindow()
-      return
-    }
     if (opened) {
       if (detached) {
         // The window and the popup never show at once.
