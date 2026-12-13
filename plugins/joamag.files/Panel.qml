@@ -2004,7 +2004,14 @@ Panel {
 
   // The window to the front, on whichever workspace it is. Found by its
   // title, before it changes with the next folder.
+  // A dialog's window shows again instead, floated on the workspace on
+  // screen: Hyprland can lose it (a surface that failed) while the app still
+  // waits, and a window that is gone cannot be raised.
   function raiseWindow() {
+    if (chooser) {
+      remapWindow(true)
+      return
+    }
     var list = Hyprland.toplevels.values
     for (var i = 0; i < list.length; i++) {
       if (list[i].title !== window.title) continue
