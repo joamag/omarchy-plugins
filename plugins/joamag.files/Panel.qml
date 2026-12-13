@@ -166,6 +166,9 @@ Panel {
   // What files.sh last applied of each integration (Model.INTEGRATIONS):
   // on, off, or nothing yet this start.
   property var applied: ({})
+  // The bar hands the widget its settings once it is built, after
+  // Component.onCompleted: read before that, every setting is off.
+  property bool settingsIn: false
   // An app's Open or Save dialog on screen (Model.chooserRequest), the ones
   // waiting for it, and what it borrowed from the widget: its tabs, given
   // back when the dialog ends.
@@ -564,7 +567,7 @@ Panel {
   // launcher while that one is; each goes back when turned off. One run of
   // files.sh at a time; the last word wins.
   function syncIntegrations() {
-    if (integrationProc.running) return
+    if (!settingsIn || integrationProc.running) return
     var next = Model.nextIntegration({ "default": defaultManager, chooser: fileChooser, launcher: launcherEntry }, applied)
     if (!next) return
     var done = Object.assign({}, applied)
@@ -572,6 +575,17 @@ Panel {
     applied = done
     integrationProc.command = [root.scriptPath, next.name, next.state]
     integrationProc.running = true
+  }
+
+  // Once the settings are in: the integrations applied again at every
+  // start, so the services run from then and the settings win over
+  // shell.json edited by hand; off with nothing set up changes nothing.
+  // Then the dialogs the shell showed before it started again, still waited
+  // on.
+  function settingsArrived() {
+    settingsIn = true
+    syncIntegrations()
+    if (fileChooser) Util.execArgv([root.scriptPath, "resend"])
   }
 
   function saveTabs() {
@@ -2425,15 +2439,14 @@ Panel {
   Component.onCompleted: {
     loadTabs()
     refreshPlaces()
-    // Applied again at every start, so the services run from then and the
-    // settings win over shell.json edited by hand; off with nothing set up
-    // changes nothing.
-    syncIntegrations()
-    // Dialogs the shell showed before it started again, still waited on.
-    if (fileChooser) Util.execArgv([root.scriptPath, "resend"])
   }
 
-  onSettingsChanged: loadTabs()
+  // The first settings from the bar: the start goes on once every setting
+  // read from them has followed.
+  onSettingsChanged: {
+    loadTabs()
+    if (!settingsIn) Qt.callLater(root.settingsArrived)
+  }
 
   onDefaultManagerChanged: syncIntegrations()
   onFileChooserChanged: syncIntegrations()
