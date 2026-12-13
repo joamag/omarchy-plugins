@@ -42,6 +42,9 @@ Panel {
   // What emoji.sh last applied of the Super + Ctrl + E setting: on, off, or
   // nothing yet this start.
   property string keysApplied: ""
+  // The bar hands the widget its settings once it is built, after
+  // Component.onCompleted: read before that, every setting is off.
+  property bool settingsIn: false
 
   readonly property string scriptPath: Model.localPath(Qt.resolvedUrl("emoji.sh"))
   readonly property int tone: Math.max(0, Math.min(5, Math.round(Number(setting("skinTone", 0)) || 0)))
@@ -190,12 +193,18 @@ Panel {
   // Omarchy's picker when it is off. One run of emoji.sh at a time; the
   // last word wins.
   function syncKeys() {
-    if (keysProc.running) return
+    if (!settingsIn || keysProc.running) return
     var state = takesKeys ? "on" : "off"
     if (keysApplied === state) return
     keysApplied = state
     keysProc.command = [scriptPath, "keys", state]
     keysProc.running = true
+  }
+
+  // Once the settings are in, the keys as they say.
+  function settingsArrived() {
+    settingsIn = true
+    syncKeys()
   }
 
   IpcHandler {
@@ -222,10 +231,11 @@ Panel {
 
   onTakesKeysChanged: syncKeys()
 
-  Component.onCompleted: {
-    refresh()
-    syncKeys()
-  }
+  Component.onCompleted: refresh()
+
+  // The first settings from the bar: the keys follow once every setting
+  // read from them has.
+  onSettingsChanged: if (!settingsIn) Qt.callLater(root.settingsArrived)
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
