@@ -1950,6 +1950,21 @@ Panel {
     toastTimer.restart()
   }
 
+  // A dialog has the view: what would open the popup brings the dialog to
+  // the front instead, and the popup never shows.
+  function open() {
+    if (chooser) {
+      raiseWindow()
+      return
+    }
+    root.controller.show()
+  }
+
+  function toggle() {
+    if (root.opened) root.close()
+    else root.open()
+  }
+
   // Out of the bar into a window Hyprland can move, resize and tile, with
   // the same tabs; and back.
   // While a dialog is on, the window is the dialog's: it comes to the front
@@ -2418,12 +2433,6 @@ Panel {
   onLauncherEntryChanged: syncIntegrations()
 
   onOpenedChanged: {
-    // A dialog has the view: it comes to the front instead.
-    if (opened && chooser) {
-      root.close()
-      raiseWindow()
-      return
-    }
     if (opened) {
       if (detached) {
         // The window and the popup never show at once.
