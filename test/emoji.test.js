@@ -986,6 +986,19 @@ esac`)
       assert.equal(s.reloads(), 0)
     })
 
+    it("never takes out the lines after a block that lost its end line", (t) => {
+      const s = setup(t)
+      // The end line deleted by hand, the user's own lines after it.
+      const broken = ["-- my bindings", BEGIN, 'o.rebind("SUPER + CTRL + E", "Emojis", "/old/emoji.sh toggle")', 'o.bind("SUPER + K", "Keep me", "keep")', ""].join("\n")
+      fs.mkdirSync(path.dirname(s.bindings), { recursive: true })
+      fs.writeFileSync(s.bindings, broken)
+      for (const state of ["on", "off"]) {
+        assert.equal(runScript("joamag.emoji", "emoji.sh", ["keys", state], { bin: s.dir, env: s.env }).stdout, `error\t${s.bindings} has the widget's lines without their end line\n`)
+      }
+      assert.equal(fs.readFileSync(s.bindings, "utf8"), broken)
+      assert.equal(s.reloads(), 0)
+    })
+
     it("reports a folder where the bindings file should be, and puts nothing in it", (t) => {
       const s = setup(t)
       fs.mkdirSync(s.bindings, { recursive: true })
@@ -1036,6 +1049,16 @@ esac`)
       // At the next start it stays where it is, the file as it was.
       runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
       assert.equal(s.reloads(), 1)
+    })
+
+    it("folds a block that is there twice into the first one", (t) => {
+      const s = setup(t)
+      const block = (command) => [BEGIN, `o.rebind("SUPER + CTRL + E", "Emojis", "${command} toggle")`, "-- joamag.emoji: end"].join("\n")
+      fs.mkdirSync(path.dirname(s.bindings), { recursive: true })
+      // Pasted in again further down.
+      fs.writeFileSync(s.bindings, ["-- my bindings", block("/old/emoji.sh"), "-- more of mine", block("/old/emoji.sh"), ""].join("\n"))
+      runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
+      assert.equal(fs.readFileSync(s.bindings, "utf8"), ["-- my bindings", block(luaQuoted), "-- more of mine", ""].join("\n"))
     })
 
     it("keeps the backslashes of an odd plugin folder's block where it is", (t) => {

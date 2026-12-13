@@ -4096,6 +4096,29 @@ esac`)
     assert.deepEqual(s.log(), [`pgrep -f -x -- ${m.service}`])
   })
 
+  it("never takes out the lines after a block that lost its end line, nor bindings it cannot read", (t) => {
+    const s = setup(t)
+    const m = manager(s)
+    const begin = "-- joamag.files: the file manager keys open the Files widget (its Default file manager setting adds and removes these lines)"
+    write(m.files.mimeapps, "[Default Applications]\ninode/directory=joamag-files.desktop\n")
+    // The end line deleted by hand, the user's own lines after it.
+    const broken = ["-- My keys", begin, 'o.rebind("SUPER + SHIFT + F", "File manager", "/old/files.sh open")', 'o.bind("SUPER + K", "Keep me", "keep")', ""].join("\n")
+    write(m.files.bindings, broken)
+    for (const state of ["on", "off"]) {
+      assert.equal(s.run(["default", state], { ...m.env, FAKE_RUNNING: "1" }).stdout, `error\t${m.files.bindings} has the widget's lines without their end line\n`)
+    }
+    assert.equal(fs.readFileSync(m.files.bindings, "utf8"), broken)
+    assert.ok(!s.log().includes("hyprctl reload"))
+    // One it can write but not read is never replaced by the block alone.
+    fs.chmodSync(m.files.bindings, 0o200)
+    try {
+      assert.equal(s.run(["default", "on"], { ...m.env, FAKE_RUNNING: "1" }).stdout, `error\tcannot read ${m.files.bindings}\n`)
+    } finally {
+      fs.chmodSync(m.files.bindings, 0o644)
+    }
+    assert.equal(fs.readFileSync(m.files.bindings, "utf8"), broken)
+  })
+
   it("shows the window, or the previous file manager without the widget", (t) => {
     const s = setup(t)
     const m = manager(s)
