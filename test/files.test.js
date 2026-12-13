@@ -4070,6 +4070,32 @@ esac`)
     assert.equal(s.run(["default", "on"], { ...m.env, FAKE_MIME_FAIL: "1" }).stdout, "error\txdg-mime: cannot write\n")
   })
 
+  it("changes its bindings block where it is, above another widget's", (t) => {
+    const s = setup(t)
+    const m = manager(s)
+    const here = pluginDir("joamag.files")
+    const begin = "-- joamag.files: the file manager keys open the Files widget (its Default file manager setting adds and removes these lines)"
+    const mine = "-- My keys\n"
+    // The Emoji widget's block, added after the widget's own.
+    const theirs = ["-- joamag.emoji: Super + Ctrl + E opens the Emoji widget", 'o.rebind("SUPER + CTRL + E", "Emojis", "emoji.sh toggle")', "-- joamag.emoji: end", ""].join("\n")
+    // The widget's block, from a folder it was in before.
+    write(m.files.bindings, mine + "\n" + [begin, 'o.rebind("SUPER + SHIFT + F", "File manager", "/old/files.sh open")', "-- joamag.files: end", ""].join("\n") + "\n" + theirs)
+    write(m.files.mimeapps, "[Default Applications]\ninode/directory=joamag-files.desktop\n")
+    s.run(["default", "on"], { ...m.env, FAKE_RUNNING: "1" })
+    assert.equal(fs.readFileSync(m.files.bindings, "utf8"), mine + "\n" + [
+      begin,
+      `o.rebind("SUPER + SHIFT + F", "File manager", "${here}/files.sh open")`,
+      `o.rebind("SUPER + ALT + SHIFT + F", "File manager (cwd)", "${here}/files.sh open-cwd")`,
+      "-- joamag.files: end",
+      "",
+    ].join("\n") + "\n" + theirs)
+    assert.ok(s.log().includes("hyprctl reload"))
+    // At the next start it stays where it is: nothing for Hyprland to read again.
+    fs.writeFileSync(s.env.FAKE_LOG, "")
+    s.run(["default", "on"], { ...m.env, FAKE_RUNNING: "1" })
+    assert.deepEqual(s.log(), [`pgrep -f -x -- ${m.service}`])
+  })
+
   it("shows the window, or the previous file manager without the widget", (t) => {
     const s = setup(t)
     const m = manager(s)

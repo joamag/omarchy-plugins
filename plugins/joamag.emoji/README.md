@@ -47,7 +47,7 @@ For example:
 }
 ```
 
-Switching `superCtrlE` on adds a marked block of one `o.rebind` line at the end of `~/.config/hypr/bindings.lua`, pointing the keys at `emoji.sh toggle`, which opens Omarchy's own picker instead when the widget is not running. Switching it off takes the block out again and leaves the rest of the file as it was. The setting is applied again at every start, so a `shell.json` edited by hand is followed too. Turn it off before removing the widget.
+Switching `superCtrlE` on adds a marked block of one `o.rebind` line at the end of `~/.config/hypr/bindings.lua`, pointing the keys at `emoji.sh toggle`, which opens Omarchy's own picker instead when the widget is not running. Switching it off takes the block out again and leaves the rest of the file as it was. The setting is applied again at every start, so a `shell.json` edited by hand is followed too, and the block stays where it is among other widgets' blocks. Turn it off before removing the widget.
 
 ## IPC
 

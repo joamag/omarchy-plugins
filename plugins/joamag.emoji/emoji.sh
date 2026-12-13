@@ -183,8 +183,21 @@ without_block() {
   ' "$1"
 }
 
-# Adds BLOCK to the end of FILE, between BEGIN and END (on), or takes it
-# out (off), and has Hyprland read its config again when that changed it.
+# FILE with the block between BEGIN and END changed to BLOCK where it is, so
+# a block another widget added after it stays after it; false when FILE has
+# no such block.
+with_block() {
+  BLOCK=$4 awk -v begin="$2" -v end="$3" '
+    $0 == begin { skip = 1; if (!done) print ENVIRON["BLOCK"]; done = 1; next }
+    skip { if ($0 == end) skip = 0; next }
+    { print }
+    END { exit !done }
+  ' "$1"
+}
+
+# Adds BLOCK to the end of FILE, between BEGIN and END (on), or changes it
+# where it is already, or takes it out (off), and has Hyprland read its
+# config again when that changed it.
 set_block() {
   local file=$1 begin=$2 end=$3 kept="" next
   if [[ -f $file ]]; then
@@ -194,7 +207,9 @@ set_block() {
     return 0
   fi
   next=$kept
-  [[ $4 == on ]] && next="${kept:+$kept$'\n\n'}$5"
+  if [[ $4 == on ]]; then
+    next=$(with_block "$file" "$begin" "$end" "$5" 2>/dev/null) || next="${kept:+$kept$'\n\n'}$5"
+  fi
   write_changed "$file" "$next" || return 0
   hyprctl reload >/dev/null 2>&1 || true
 }

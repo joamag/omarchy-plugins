@@ -1023,6 +1023,37 @@ esac`)
       assert.equal(s.reloads(), 1)
     })
 
+    it("changes the block where it is, above another widget's", (t) => {
+      const s = setup(t)
+      const mine = "-- my bindings\n"
+      // The Files widget's block, added after this one.
+      const theirs = ["-- joamag.files: the file manager keys open the Files widget", 'o.rebind("SUPER + SHIFT + F", "File manager", "files.sh open")', "-- joamag.files: end", ""].join("\n")
+      fs.mkdirSync(path.dirname(s.bindings), { recursive: true })
+      // This widget's block, from a folder it was in before.
+      fs.writeFileSync(s.bindings, mine + "\n" + [BEGIN, 'o.rebind("SUPER + CTRL + E", "Emojis", "/old/emoji.sh toggle")', "-- joamag.emoji: end", ""].join("\n") + "\n" + theirs)
+      runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
+      assert.equal(fs.readFileSync(s.bindings, "utf8"), mine + "\n" + [BEGIN, `o.rebind("SUPER + CTRL + E", "Emojis", "${luaQuoted} toggle")`, "-- joamag.emoji: end", ""].join("\n") + "\n" + theirs)
+      // At the next start it stays where it is, the file as it was.
+      runScript("joamag.emoji", "emoji.sh", ["keys", "on"], { bin: s.dir, env: s.env })
+      assert.equal(s.reloads(), 1)
+    })
+
+    it("keeps the backslashes of an odd plugin folder's block where it is", (t) => {
+      const s = setup(t)
+      const odd = path.join(tmpdir(t), 'my "emoji" $widget')
+      fs.mkdirSync(odd)
+      fs.copyFileSync(path.join(pluginDir("joamag.emoji"), "emoji.sh"), path.join(odd, "emoji.sh"))
+      fs.chmodSync(path.join(odd, "emoji.sh"), 0o755)
+      const run = () => spawnSync(path.join(odd, "emoji.sh"), ["keys", "on"], { env: { HOME: process.env.HOME, PATH: `${s.dir}:/usr/bin:/bin`, ...s.env } })
+      run()
+      fs.appendFileSync(s.bindings, "\n-- joamag.files: begin\n-- joamag.files: end\n")
+      const before = fs.readFileSync(s.bindings, "utf8")
+      assert.match(before, /\\\\/)
+      run()
+      assert.equal(fs.readFileSync(s.bindings, "utf8"), before)
+      assert.equal(s.reloads(), 1)
+    })
+
     it("takes the block out and leaves the user's lines as they were, the blank line before it too", (t) => {
       const s = setup(t)
       const mine = "-- my bindings\n"
