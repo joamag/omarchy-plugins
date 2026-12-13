@@ -173,13 +173,15 @@ write_changed() {
 }
 
 # FILE without the block between BEGIN and END, nor the blank lines it
-# leaves at the end.
+# leaves at the end; status 3 when the block has no END, which would take
+# every line after it along.
 without_block() {
   awk -v begin="$2" -v end="$3" '
     $0 == begin { skip = 1; next }
     skip { if ($0 == end) skip = 0; next }
     /^$/ { blank++; next }
     { while (blank > 0) { print ""; blank-- } print }
+    END { if (skip) exit 3 }
   ' "$1"
 }
 
@@ -201,8 +203,12 @@ with_block() {
 set_block() {
   local file=$1 begin=$2 end=$3 kept="" next
   if [[ -f $file ]]; then
-    # A file that cannot be read is never replaced by the block alone.
-    kept=$(without_block "$file" "$begin" "$end" 2>/dev/null) || fail "cannot read $file"
+    # A file that cannot be read is never replaced by the block alone, nor
+    # are the lines after a block that lost its end line taken out with it.
+    kept=$(without_block "$file" "$begin" "$end" 2>/dev/null) || {
+      (( $? == 3 )) && fail "$file has the widget's lines without their end line"
+      fail "cannot read $file"
+    }
   elif [[ $4 == off ]]; then
     return 0
   fi
