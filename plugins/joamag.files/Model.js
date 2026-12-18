@@ -464,9 +464,10 @@ function canCompressTo(name) {
 
 // ---------- Places ----------
 
-// files.sh places: standard folders, bookmarks, drives and the trash count.
+// files.sh places: standard folders, bookmarks, drives, the mounts that may
+// stop answering and the trash count.
 function parsePlaces(raw) {
-  var out = { places: [], bookmarks: [], drives: [], trashCount: 0 }
+  var out = { places: [], bookmarks: [], drives: [], mounts: [], trashCount: 0 }
   var lines = String(raw || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
     var parts = lines[i].split("\t")
@@ -485,6 +486,10 @@ function parsePlaces(raw) {
       drive.key = "drive:" + (drive.device || drive.mount)
       drive.name = driveLabel(drive)
       out.drives.push(drive)
+      break
+    case "mount":
+      if (parts.length < 2 || parts[1] === "") continue
+      out.mounts.push(parts[1])
       break
     case "trash":
       out.trashCount = num(parts[1]) || 0
@@ -513,6 +518,30 @@ function driveFor(path, drives) {
     if (!best || d.mount.length > best.mount.length) best = d
   }
   return best
+}
+
+// The mount point out of MOUNTS holding PATH, the deepest one; "" when none
+// does.
+function mountFor(path, mounts) {
+  var best = ""
+  for (var i = 0; i < (mounts || []).length; i++) {
+    var m = mounts[i]
+    if (m && isUnder(path, m) && m.length > best.length) best = m
+  }
+  return best
+}
+
+// The mount out of MOUNTS (those that may stop answering) that reading the
+// folder at PATH would touch: the one holding it, or else one right inside
+// it, whose root the folder's own listing reads; "" when none. Qt's folder
+// model reads every entry of a folder while holding a lock the next folder
+// change waits on, so it must never read such a folder: one mount that
+// stops answering would hold the whole shell.
+function mountAt(path, mounts) {
+  var holding = mountFor(path, mounts)
+  if (holding !== "") return holding
+  for (var i = 0; i < (mounts || []).length; i++) if (mounts[i] && parentPath(mounts[i]) === path) return mounts[i]
+  return ""
 }
 
 function placeFor(path, places) {
@@ -1023,6 +1052,18 @@ function parseEntries(raw) {
   return out
 }
 
+// files.sh list: the mounts that did not answer in time, one stalled line
+// each.
+function parseStalled(raw) {
+  var out = []
+  var lines = String(raw || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var parts = lines[i].split("\t")
+    if (parts[0] === "stalled" && parts.length > 1 && parts[1] !== "") out.push(parts[1])
+  }
+  return out
+}
+
 var ZEROS = "0000000000000000"
 
 // A number as a fixed-width string, so plain string order is numeric order.
@@ -1127,6 +1168,19 @@ function sameListing(a, b) {
     if (x !== y && (x.path !== y.path || x.dir !== y.dir || !Object.is(x.size, y.size) || !Object.is(x.modified, y.modified))) return false
   }
   return true
+}
+
+// A listing read again, each entry swapped for the one CACHE holds for its
+// path while that one is the same kind, size and date, so what is on screen
+// keeps its entries, as with the folder model's rows.
+function keepEntries(cache, entries) {
+  var out = []
+  for (var i = 0; i < (entries || []).length; i++) {
+    var e = entries[i]
+    var old = cache ? ownValue(cache, e.path) : undefined
+    out.push(old && old.dir === e.dir && Object.is(old.size, e.size) && Object.is(old.modified, e.modified) ? old : e)
+  }
+  return out
 }
 
 // The actions that take their entries out of the folder on screen, which
