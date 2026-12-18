@@ -273,6 +273,8 @@ describe("disks.sh", () => {
     'PATH="/dev/mapper/root" PKNAME="sdc2" RM="0" TYPE="crypt"',
     'PATH="/dev/sdd" PKNAME="" RM="0" TYPE="disk"',
     'PATH="/dev/sdd1" PKNAME="sdd" RM="0" TYPE="part"',
+    'PATH="/dev/sde" PKNAME="" RM="1" TYPE="disk"',
+    'PATH="/dev/sde1" PKNAME="sde" RM="1" TYPE="part"',
   ].join("\\n")
   const VOLUMES = [
     'PATH="/dev/sda1" TYPE="part" FSTYPE="iso9660" LABEL="OMARCHY_202608" MOUNTPOINTS="/run/media/joamag/OMARCHY_202608" SIZE="5.8G"',
@@ -287,8 +289,10 @@ describe("disks.sh", () => {
   // leaves out the types it is given with -x and answers for the targets it
   // is given, the way the real one does, from FAKE_DF (else the table above),
   // logging each call to FAKE_DF_LOG; one that reaches the mount at
-  // FAKE_STALL never ends, as on a mount whose daemon or server is gone.
-  // findmnt lists the mounts in FAKE_MOUNTS.
+  // FAKE_STALL never ends, as on a mount whose daemon took the request and
+  // never answers: killed, it leaves a process behind holding its output and
+  // its lock, the way such a df stays in the kernel. findmnt lists the mounts
+  // in FAKE_MOUNTS.
   function fakes(t) {
     const dir = tmpdir(t)
     fakeCommand(dir, "df", `
@@ -312,7 +316,10 @@ while read -r source type size used avail pct target; do
   else
     for x in "\${excluded[@]}"; do [[ $x == "$type" ]] && continue 2; done
   fi
-  [[ $target == "\${FAKE_STALL:-}" ]] && exec sleep 30
+  if [[ $target == "\${FAKE_STALL:-}" ]]; then
+    setsid sleep 10 </dev/null 2>/dev/null &
+    exec sleep 30
+  fi
   printf '%s %s %s %s %s %s %s\\n' "$source" "$type" "$size" "$used" "$avail" "$pct" "$target"
 done < <(if [[ -n \${FAKE_DF:-} ]]; then cat "$FAKE_DF"; else printf '%b\\n' "${DF}"; fi)`)
     fakeCommand(dir, "lsblk", `
@@ -325,7 +332,7 @@ case "$*" in
   *) exit 2 ;;
 esac`)
     fakeCommand(dir, "du", 'case "$2" in *Trash*) printf "8476\\t%s\\n" "$2" ;; *) printf "2111924\\t%s\\n" "$2" ;; esac')
-    fakeCommand(dir, "findmnt", 'case "$*" in "-rn -o TARGET,FSTYPE") [[ -n ${FAKE_MOUNTS:-} ]] && cat "$FAKE_MOUNTS" ;; *"/run/media/joamag/OMARCHY_202608") echo "/dev/sda1" ;; *) exit 1 ;; esac')
+    fakeCommand(dir, "findmnt", 'case "$*" in "-rn -o TARGET,FSTYPE,SOURCE,MAJ:MIN") [[ -n ${FAKE_MOUNTS:-} ]] && cat "$FAKE_MOUNTS" ;; *"/run/media/joamag/OMARCHY_202608") echo "/dev/sda1" ;; *) exit 1 ;; esac')
     fakeCommand(dir, "udisksctl", `printf '%s\\n' "$*" >> "$FAKE_LOG"; if [[ -n \${FAKE_UDISKS_FAIL:-} ]]; then echo "Error unmounting: device is busy" >&2; exit 1; fi`)
     fakeCommand(dir, "gio", `printf '%s\\n' "$*" >> "$FAKE_LOG"`)
     // A trash with three entries and a cache with two packages plus a signature.
@@ -372,9 +379,12 @@ esac`)
     assert.ok(Number.isNaN(parsed.cacheKb))
   })
 
-  // The table above plus Keybase's filesystem (FUSE) and its redirector
-  // (FUSE too), an SSHFS share with a blank in its name, written the way
-  // findmnt writes it, and the portal's FUSE mount, which df always skipped.
+  // The table above plus Keybase's filesystem (FUSE, on /dev/fuse) and its
+  // redirector (FUSE, on no device), an SSHFS share, the portal's FUSE mount,
+  // which df always skipped, and the NTFS partition of a removable drive the
+  // FUSE driver mounts, bound again under a longer path; findmnt writes the
+  // blank in its label as \x20. The bound copy comes first, so a first-seen
+  // pick would lose the drive's eject.
   function slowMounts(f, extra = {}) {
     const table = path.join(f.dir, "df-table")
     const mounts = path.join(f.dir, "mounts")
@@ -382,39 +392,65 @@ esac`)
       ...DF.split("\\n"),
       "/dev/fuse        fuse      262144000     61278 262082723       1% /run/user/1000/keybase/kbfs",
       "keybase-redirector fuse            0         0         0       - /keybase",
-      "joamag@nas:/srv  fuse.sshfs  1000000    250000    750000      25% /mnt/my share",
+      "joamag@nas:/srv  fuse.sshfs  1000000    250000    750000      25% /mnt/share",
       "portal           fuse.portal       0         0         0       - /run/user/1000/doc",
+      "/dev/sde1        fuseblk    60000000  15000000  45000000      25% /home/joamag/backup/mounted-usb",
+      "/dev/sde1        fuseblk    60000000  15000000  45000000      25% /run/media/joamag/MY USB",
     ].join("\n") + "\n")
-    fs.writeFileSync(mounts, ["/ btrfs", "/boot vfat", "/run/user/1000/doc fuse.portal", "/keybase fuse", "/run/user/1000/keybase/kbfs fuse", "/mnt/my\\x20share fuse.sshfs"].join("\n") + "\n")
-    return { ...f.env, FAKE_DF: table, FAKE_MOUNTS: mounts, FAKE_DF_LOG: path.join(f.dir, "df.log"), ...extra }
+    fs.writeFileSync(mounts, [
+      "/ btrfs /dev/mapper/root[/@] 0:30",
+      "/boot vfat /dev/sdc1 8:33",
+      "/run/user/1000/doc fuse.portal portal 0:87",
+      "/home/joamag/backup/mounted-usb fuseblk /dev/sde1 8:65",
+      "/keybase fuse keybase-redirector 0:73",
+      "/run/user/1000/keybase/kbfs fuse /dev/fuse 0:71",
+      "/run/media/joamag/MY\\x20USB fuseblk /dev/sde1 8:65",
+      "/mnt/share fuse.sshfs joamag@nas:/srv 0:91",
+    ].join("\n") + "\n")
+    return { ...f.env, FAKE_DF: table, FAKE_MOUNTS: mounts, FAKE_DF_LOG: path.join(f.dir, "df.log"), XDG_RUNTIME_DIR: f.dir, ...extra }
   }
 
-  it("asks df about FUSE and network mounts one by one, never with the rest", (t) => {
+  it("asks df only about the FUSE mounts it can show, one by one, never with the rest", (t) => {
     const f = fakes(t)
-    const env = slowMounts(f)
+    // The redirector does not answer, and is never asked.
+    const env = slowMounts(f, { FAKE_STALL: "/keybase" })
     const start = Date.now()
     const parsed = Model.parseSnapshot(runScript("joamag.disks", "disks.sh", [], { bin: f.dir, env }).stdout)
     assert.ok(Date.now() - start < 1500)
-    // Keybase's filesystem has a device and shows; the redirector and the share do not, as before.
-    assert.deepEqual(parsed.mounts.map((m) => m.target), ["/", "/boot", "/mnt/backup", "/run/user/1000/keybase/kbfs", "/run/media/joamag/OMARCHY_202608"])
+    // The two on a device show; the redirector and the share do not, as before.
+    assert.deepEqual(parsed.mounts.map((m) => m.target), ["/", "/boot", "/mnt/backup", "/run/user/1000/keybase/kbfs", "/run/media/joamag/MY USB", "/run/media/joamag/OMARCHY_202608"])
     assert.equal(parsed.mounts.find((m) => m.target.includes("kbfs")).fstype, "fuse")
+    // The drive under its shortest target, as df picks, so it can still be ejected.
+    const drive = parsed.mounts.find((m) => m.target === "/run/media/joamag/MY USB")
+    assert.equal(drive.removable, true)
+    assert.equal(drive.disk, "/dev/sde")
     const calls = fs.readFileSync(env.FAKE_DF_LOG, "utf8").trim().split("\n")
     // Each type once, the portal's kept as it was.
-    assert.equal(calls[0], "-PkT -x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay -x fuse.portal -x fuse -x fuse.sshfs")
-    assert.deepEqual(calls.slice(1).sort(), ["-PkT -- /keybase", "-PkT -- /mnt/my share", "-PkT -- /run/user/1000/keybase/kbfs"])
+    assert.equal(calls[0], "-PkT -x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay -x fuse.portal -x fuseblk -x fuse -x fuse.sshfs")
+    assert.deepEqual(calls.slice(1).sort(), ["-PkT -- /run/media/joamag/MY USB", "-PkT -- /run/user/1000/keybase/kbfs"])
   })
 
-  it("leaves out a mount that does not answer, rather than waiting on it", (t) => {
+  it("leaves out a mount that does not answer, and does not ask it again while it holds on", (t) => {
     const f = fakes(t)
-    const start = Date.now()
-    const result = runScript("joamag.disks", "disks.sh", [], { bin: f.dir, env: slowMounts(f, { FAKE_STALL: "/keybase" }) })
+    const env = slowMounts(f, { FAKE_STALL: "/run/user/1000/keybase/kbfs" })
+    const targets = ["/", "/boot", "/mnt/backup", "/run/media/joamag/MY USB", "/run/media/joamag/OMARCHY_202608"]
+    let start = Date.now()
+    const result = runScript("joamag.disks", "disks.sh", [], { bin: f.dir, env })
     const took = Date.now() - start
     assert.equal(result.status, 0)
     const parsed = Model.parseSnapshot(result.stdout)
-    assert.deepEqual(parsed.mounts.map((m) => m.target), ["/", "/boot", "/mnt/backup", "/run/user/1000/keybase/kbfs", "/run/media/joamag/OMARCHY_202608"])
+    assert.deepEqual(parsed.mounts.map((m) => m.target), targets)
     assert.equal(parsed.trashItems, 3)
-    // The redirector had its two seconds, and no more.
-    assert.ok(took >= 1900 && took < 10000, `took ${took} ms`)
+    // Two seconds to answer, and awk reads for one more, even with the output still open.
+    assert.ok(took >= 2900 && took < 10000, `took ${took} ms`)
+    // The df left behind still holds the lock: the next snapshot skips the mount at once.
+    start = Date.now()
+    const again = Model.parseSnapshot(runScript("joamag.disks", "disks.sh", [], { bin: f.dir, env }).stdout)
+    assert.ok(Date.now() - start < 1500)
+    assert.deepEqual(again.mounts.map((m) => m.target), targets)
+    const calls = fs.readFileSync(env.FAKE_DF_LOG, "utf8").trim().split("\n")
+    assert.equal(calls.filter((c) => c.endsWith("/kbfs")).length, 1)
+    assert.equal(calls.filter((c) => c.endsWith("/MY USB")).length, 2)
   })
 
   it("unmounts through udisks and reports failures", (t) => {
