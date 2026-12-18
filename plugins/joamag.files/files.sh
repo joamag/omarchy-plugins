@@ -3,10 +3,11 @@
 # Lists Qt's folder model does not cover, and every file operation the files
 # widget runs, as tab-separated lines.
 #
-#   files.sh places                 places, bookmarks, drives and the trash count:
+#   files.sh places                 places, bookmarks, drives, slow mounts and the trash count:
 #     place     key path                    standard folders (home, desktop, ...)
 #     bookmark  path label                  the GTK bookmarks Nautilus shares
 #     drive     mount device label size avail removable   mount empty = not mounted
+#     mount     path                        a FUSE or network mount, which may stop answering
 #     trash     count
 #   files.sh free DIR               free  avail size   for the filesystem holding DIR
 #   files.sh git DIR                the repository holding DIR, nothing outside one:
@@ -22,7 +23,11 @@
 #   files.sh trashed                entry lines for the items in the trash
 #   files.sh search DIR QUERY [all] entry lines for the names below DIR containing QUERY
 #     entry     type size mtime path origin trashname   type is d or f, mtime in seconds
-#   files.sh names DIR              name  NAME   for every entry of DIR
+#   files.sh names DIR              name  NAME   for every entry of DIR, none of them read
+#   files.sh list DIR               entry lines for DIR, a folder on or around a slow mount,
+#                                   which Qt's folder model would wait on; stalled  PATH  for
+#                                   a mount that did not answer, listed as a folder and not
+#                                   read, and nothing else when DIR is on it
 #   files.sh apps PATH              app   id name default   the apps that open PATH
 #   files.sh launch ID PATH...      open the files with the app ID
 #   files.sh clipboard-set copy|cut PATH...   put files on the clipboard other file managers share
@@ -105,6 +110,8 @@ SEARCH_LIMIT=200
 RECENT_LIMIT=40
 # A repository with more changes than this lists only the first ones.
 GIT_LIMIT=5000
+# Seconds a slow mount has to answer before list gives up on it.
+PROBE_TIMEOUT=2
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ERR_FILE="${TMPDIR:-/tmp}/files-widget.$$.err"
 trap 'rm -f "$ERR_FILE"' EXIT
@@ -178,6 +185,23 @@ entry_line() {
   printf 'entry\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-}" "${6:-}"
 }
 
+# The mounts that may stop answering, a path per line: FUSE and network file
+# systems, where a read waits on a daemon or a server. findmnt writes a blank
+# in a path as \x20; a path holding a tab or a line break cannot go in a line
+# and is left out.
+slow_mounts() {
+  local target type
+  while read -r target type; do
+    case $type in
+      fuse | fuse.* | fuseblk | nfs | nfs4 | cifs | smb3 | smbfs | 9p | ceph | afs | glusterfs | davfs | lustre) ;;
+      *) continue ;;
+    esac
+    printf -v target '%b' "$target"
+    [[ $target == *$'\t'* || $target == *$'\n'* ]] && continue
+    printf '%s\n' "$target"
+  done < <(findmnt -rn -o TARGET,FSTYPE 2>/dev/null)
+}
+
 places() {
   printf 'place\thome\t%s\n' "$HOME"
   # xdg-user-dir answers $HOME for a folder that is not set up; the English
@@ -246,6 +270,13 @@ places() {
     fi
     printf 'drive\t%s\t%s\t%s\t%s\t%s\t%s\n' "$mount" "$PATH_" "$LABEL" "$size" "$avail" "$flag"
   done < <(lsblk -P -b -o PATH,FSTYPE,LABEL,MOUNTPOINTS,SIZE 2>/dev/null | sed 's/^PATH=/PATH_=/')
+
+  # The widget lists the folders on and around these with list, never with
+  # Qt's folder model, which would wait on one that stopped answering.
+  local slow
+  while IFS= read -r slow; do
+    printf 'mount\t%s\n' "$slow"
+  done < <(slow_mounts)
 
   local count=0
   [[ -d $TRASH_DIR/info ]] && count=$(find "$TRASH_DIR/info" -maxdepth 1 -name '*.trashinfo' 2>/dev/null | wc -l)
@@ -328,10 +359,79 @@ search() {
   done
 }
 
+# A glob, as find reads every entry and would wait on a mount in DIR that
+# stopped answering.
 names() {
   local dir="${1:?folder required}"
+  local -a paths=()
   [[ -d $dir ]] || fail "no folder at $dir"
-  find "$dir" -mindepth 1 -maxdepth 1 -printf 'name\t%f\n' 2>/dev/null
+  shopt -s dotglob nullglob
+  paths=("${dir%/}"/*)
+  (( ${#paths[@]} )) && printf 'name\t%s\n' "${paths[@]##*/}"
+  return 0
+}
+
+# stat lines (type size mtime path) in, entry lines out: a read per line is
+# slow on a big folder.
+stat_entries() {
+  awk -F'\t' '{
+    path = $0
+    sub(/^[^\t]*\t[^\t]*\t[^\t]*\t/, "", path)
+    if ($1 == "directory") printf "entry\td\t\t%s\t%s\t\t\n", $3, path
+    else printf "entry\tf\t%s\t%s\t%s\t\t\n", $2, $3, path
+  }'
+}
+
+# A folder on or around a slow mount. The names come from a glob, which reads
+# none of the entries; every slow mount the folder touches gets PROBE_TIMEOUT
+# seconds to answer a stat, all at once, and one that does not is listed as a
+# folder and not read, or, when DIR is on it, ends the listing. The rest are
+# read with one stat, the links with two more: one as what they point to, and
+# one as themselves for those that point nowhere.
+list() {
+  local dir="${1:?folder required}" mount parent path i followed
+  local -a mounts=() pids=() names=() rest=() links=()
+  local -A stalled=()
+  while IFS= read -r mount; do
+    parent=${mount%/*}
+    [[ $mount == "$dir" || $dir == "$mount"/* || ${parent:-/} == "$dir" ]] && mounts+=("$mount")
+  done < <(slow_mounts)
+  for mount in "${mounts[@]}"; do
+    timeout -k 1 "$PROBE_TIMEOUT" stat -- "$mount" >/dev/null 2>&1 &
+    pids+=("$!")
+  done
+  for i in "${!mounts[@]}"; do
+    wait "${pids[$i]}"
+    case $? in
+      124 | 137)
+        stalled[${mounts[$i]}]=1
+        printf 'stalled\t%s\n' "${mounts[$i]}"
+        [[ ${mounts[$i]} == "$dir" || $dir == "${mounts[$i]}"/* ]] && return 0
+        ;;
+    esac
+  done
+  [[ -d $dir ]] || fail "no folder at $dir"
+  shopt -s dotglob nullglob
+  names=("${dir%/}"/*)
+  shopt -u dotglob nullglob
+  for path in "${names[@]}"; do
+    if [[ -n ${stalled[$path]:-} ]]; then
+      entry_line d "" "" "$path"
+    elif [[ -L $path ]]; then
+      links+=("$path")
+    else
+      rest+=("$path")
+    fi
+  done
+  (( ${#rest[@]} )) && timeout 15 stat --printf '%F\t%s\t%Y\t%n\n' -- "${rest[@]}" 2>/dev/null | stat_entries
+  (( ${#links[@]} )) || return 0
+  followed=$(timeout 15 stat -L --printf '%F\t%s\t%Y\t%n\n' -- "${links[@]}" 2>/dev/null)
+  {
+    [[ -n $followed ]] && printf '%s\n' "$followed"
+    awk 'FILENAME == ARGV[1] { sub(/^[^\t]*\t[^\t]*\t[^\t]*\t/, ""); seen[$0] = 1; next }
+      { path = $0; sub(/^[^\t]*\t[^\t]*\t[^\t]*\t/, "", path); if (!(path in seen)) print }' \
+      <(printf '%s\n' "$followed") <(timeout 15 stat --printf '%F\t%s\t%Y\t%n\n' -- "${links[@]}" 2>/dev/null)
+  } | stat_entries
 }
 
 # What changed in the repository holding DIR. The folder may be anything
@@ -343,13 +443,14 @@ names() {
 # keys go through GIT_CONFIG_KEY_n, since a driver may have = in its name and
 # -c splits there. A huge repository is cut short rather than waited on,
 # and a status git did not finish names no repository and fails, so that
-# some of the changes are not taken for all of them, nor for none.
+# some of the changes are not taken for all of them, nor for none. A folder
+# on a mount that stopped answering is waited on no longer than that either.
 git_status() {
   local dir="${1:?folder required}" top real sub="" spelled scope name i record xy path head="" commit="" ahead=0 behind=0 seen="" whole="" count=0
   local -a conf=(core.fsmonitor false core.hooksPath /dev/null) vars=()
-  [[ -d $dir ]] || fail "no folder at $dir"
   command -v git >/dev/null || return 0
-  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
+  timeout 5 test -d "$dir" || fail "no folder at $dir"
+  top=$(timeout 5 git -C "$dir" rev-parse --show-toplevel 2>/dev/null)
   [[ -n $top && $top != *$'\n'* ]] || return 0
   # A folder reached through a link keeps the path it was reached by, the one
   # the widget compares with, while git gives paths as they lie on disk. They
@@ -982,8 +1083,15 @@ show() {
     omarchy-shell joamag.files "$how" >/dev/null 2>&1 && return 0
   else
     local_path path "$target"
-    [[ $how == go && -e $path && ! -d $path ]] && how=reveal
-    [[ -n $path && -e $path ]] && omarchy-shell joamag.files "$how" "$path" >/dev/null 2>&1 && return 0
+    # A path on a mount that stopped answering is the widget's to show, and
+    # it says so; a look at it here would wait for good.
+    timeout -k 1 "$PROBE_TIMEOUT" test -e "$path"
+    case $? in
+      0) [[ $how == go && ! -d $path ]] && how=reveal ;;
+      124 | 137) ;;
+      *) path="" ;;
+    esac
+    [[ -n $path ]] && omarchy-shell joamag.files "$how" "$path" >/dev/null 2>&1 && return 0
   fi
   id=$(previous_manager) || fail "no other file manager${target:+ to open $target}"
   if [[ -n $target ]]; then launch "$id" "$target"; else launch "$id"; fi
@@ -1283,7 +1391,8 @@ case "${1:-}" in
     ;;
   free)
     dir=${2:?folder required}
-    df -PB1 "$dir" 2>/dev/null | awk 'NR == 2 { printf "free\t%s\t%s\n", $4, $2 }'
+    # A mount that stopped answering gives no free space, not a read that never ends.
+    timeout 5 df -PB1 "$dir" 2>/dev/null | awk 'NR == 2 { printf "free\t%s\t%s\n", $4, $2 }'
     ;;
   git)
     git_status "${2:-}"
@@ -1299,6 +1408,9 @@ case "${1:-}" in
     ;;
   names)
     names "${2:-}"
+    ;;
+  list)
+    list "${2:-}"
     ;;
   apps)
     apps "${2:-}"

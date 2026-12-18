@@ -14,7 +14,8 @@ const HOME = "/home/joamag"
 
 // files.sh places the way it prints them: home and two standard folders,
 // two bookmarks (one without a label), the system disk, a mounted USB stick,
-// a data disk under /mnt with no label and an unmounted stick partition.
+// a data disk under /mnt with no label, an unmounted stick partition and
+// two slow mounts, Keybase's and GVFS's.
 const PLACES = [
   "place\thome\t/home/joamag",
   "place\tdownloads\t/home/joamag/Downloads",
@@ -28,6 +29,9 @@ const PLACES = [
   "drive\t/mnt/data\t/dev/sda3\t\t400000000000\t\t0",
   "drive\t\t/dev/sdc1\tSTICK\t32000000000\t\t1",
   "drive\tshort",
+  "mount\t/keybase",
+  "mount\t/run/user/1000/gvfs",
+  "mount\t",
   "trash\t3",
   "",
 ].join("\n")
@@ -440,8 +444,13 @@ describe("parsePlaces", () => {
     assert.equal(places.trashCount, 3)
   })
 
+  it("reads the mounts that may stop answering, leaving out a blank one", () => {
+    assert.deepEqual(places.mounts, ["/keybase", "/run/user/1000/gvfs"])
+    assert.deepEqual(Model.parsePlaces("mount").mounts, [])
+  })
+
   it("starts empty", () => {
-    assert.deepEqual(Model.parsePlaces(""), { places: [], bookmarks: [], drives: [], trashCount: 0 })
+    assert.deepEqual(Model.parsePlaces(""), { places: [], bookmarks: [], drives: [], mounts: [], trashCount: 0 })
     assert.equal(Model.parsePlaces("place\tmystery\t/srv/x").places[0].label, "x")
   })
 })
@@ -461,6 +470,46 @@ describe("driveFor", () => {
     assert.equal(Model.driveFor("/run/media/joamag/T7/Backups", places.drives).name, "T7")
     assert.equal(Model.driveFor(`${HOME}/x`, places.drives).name, "System")
     assert.equal(Model.driveFor("/x", []), null)
+  })
+})
+
+describe("mountFor", () => {
+  it("finds the deepest mount holding a path, the mount itself included", () => {
+    const mounts = ["/keybase", "/srv/net", "/srv/net/inner"]
+    assert.equal(Model.mountFor("/keybase", mounts), "/keybase")
+    assert.equal(Model.mountFor("/keybase/private/joamag", mounts), "/keybase")
+    assert.equal(Model.mountFor("/srv/net/inner/x", mounts), "/srv/net/inner")
+    assert.equal(Model.mountFor("/srv/net/innerx", mounts), "/srv/net")
+  })
+
+  it("finds nothing beside a mount, in a virtual place or in no mounts", () => {
+    assert.equal(Model.mountFor("/keybasement", ["/keybase"]), "")
+    assert.equal(Model.mountFor("/", ["/keybase"]), "")
+    assert.equal(Model.mountFor(Model.RECENT, ["/keybase"]), "")
+    assert.equal(Model.mountFor("/keybase", ["", null]), "")
+    assert.equal(Model.mountFor("/keybase", null), "")
+  })
+})
+
+describe("mountAt", () => {
+  it("finds the mount a folder is on", () => {
+    assert.equal(Model.mountAt("/keybase", places.mounts), "/keybase")
+    assert.equal(Model.mountAt("/keybase/private", places.mounts), "/keybase")
+  })
+
+  it("finds a mount right inside a folder, whose root its listing reads", () => {
+    assert.equal(Model.mountAt("/", places.mounts), "/keybase")
+    assert.equal(Model.mountAt("/run/user/1000", places.mounts), "/run/user/1000/gvfs")
+  })
+
+  it("lets a folder read with the mount further down or beside it", () => {
+    assert.equal(Model.mountAt("/run/user", places.mounts), "")
+    assert.equal(Model.mountAt("/run", places.mounts), "")
+    assert.equal(Model.mountAt(HOME, places.mounts), "")
+    assert.equal(Model.mountAt(Model.TRASH, places.mounts), "")
+    assert.equal(Model.mountAt("/", []), "")
+    assert.equal(Model.mountAt("/", [""]), "")
+    assert.equal(Model.mountAt("/", null), "")
   })
 })
 
@@ -1178,6 +1227,15 @@ describe("parseEntries", () => {
   })
 })
 
+describe("parseStalled", () => {
+  it("reads the mounts that did not answer and nothing else", () => {
+    const raw = "stalled\t/keybase\nentry\td\t\t\t/keybase\t\t\nstalled\t/srv/my share\nstalled\t\nstalled\n\n"
+    assert.deepEqual(Model.parseStalled(raw), ["/keybase", "/srv/my share"])
+    assert.deepEqual(Model.parseStalled(""), [])
+    assert.deepEqual(Model.parseStalled(null), [])
+  })
+})
+
 describe("padNumber", () => {
   it("pads to a fixed width so string order is numeric order", () => {
     assert.equal(Model.padNumber(12), "0000000000000012")
@@ -1317,6 +1375,36 @@ describe("sameListing", () => {
     assert.equal(Model.sameListing(a, [a[0], entry("two.txt", { dir: true, modified: 10 })]), false)
     assert.equal(Model.sameListing(a, null), false)
     assert.equal(Model.sameListing(undefined, a), false)
+  })
+})
+
+describe("keepEntries", () => {
+  const one = entry("one.txt", { size: 1, modified: 10 })
+  const folder = entry("sub", { dir: true, modified: 20 })
+  const stalled = entry("net", { dir: true })
+  const cache = { [one.path]: one, [folder.path]: folder, [stalled.path]: stalled }
+
+  it("keeps the cached entry for a path of the same kind, size and date", () => {
+    const read = [entry("one.txt", { size: 1, modified: 10 }), entry("sub", { dir: true, modified: 20 }), entry("net", { dir: true })]
+    const kept = Model.keepEntries(cache, read)
+    assert.equal(kept[0], one)
+    assert.equal(kept[1], folder)
+    // A mount that did not answer has no date either time.
+    assert.equal(kept[2], stalled)
+    assert.equal(Model.sameListing(kept, [one, folder, stalled]), true)
+  })
+
+  it("takes the new entry for a file that changed, turned into a folder or is new", () => {
+    const read = [entry("one.txt", { size: 2, modified: 10 }), entry("sub", { dir: true, modified: 21 }), entry("one.txt", { dir: true, modified: 10 }), entry("new.txt", { size: 1 })]
+    const kept = Model.keepEntries(cache, read)
+    for (let i = 0; i < read.length; i++) assert.equal(kept[i], read[i])
+  })
+
+  it("never takes what every object inherits for a cached entry", () => {
+    const sneaky = [Model.makeEntry({ path: "constructor" }), Model.makeEntry({ path: "__proto__" })]
+    assert.deepEqual(Model.keepEntries({}, sneaky), sneaky)
+    assert.deepEqual(Model.keepEntries(null, [one]), [one])
+    assert.deepEqual(Model.keepEntries(cache, null), [])
   })
 })
 
@@ -2705,7 +2793,15 @@ case "$*" in
   "-PB1 /run/media/u/T7") printf 'Filesystem 1-blocks Used Available Capacity Mounted\\n/dev/sdb1 2000 500 1500 25%% /run/media/u/T7\\n' ;;
   "-PB1 "*) printf 'Filesystem 1-blocks Used Available Capacity Mounted\\nx 50 20 30 40%% /x\\n' ;;
 esac`)
-    fakeCommand(bin, "findmnt", 'echo "/dev/mapper/root[/@]"')
+    // The mounts: the root, a data disk in the home's srv folder, two FUSE
+    // mounts and a network one with a blank in its name there (written the
+    // way findmnt writes it), one whose name holds a tab, and FUSE's own
+    // control file system, which is no folder anyone browses.
+    fakeCommand(bin, "findmnt", `
+case "$*" in
+  "-n -o SOURCE /") echo "/dev/mapper/root[/@]" ;;
+  "-rn -o TARGET,FSTYPE") printf '%s\\n' '/ btrfs' "$HOME/srv/disk ext4" "$HOME/srv/live fuse.sshfs" "$HOME/srv/dead fuse" "$HOME/srv/my\\\\x20share nfs4" "$HOME/srv/tab\\\\x09name cifs" '/sys/fs/fuse/connections fusectl' ;;
+esac`)
     fakeCommand(bin, "lsblk", `
 case "$*" in
   "-P -o PATH,PKNAME,RM,HOTPLUG") printf '%s\\n' 'PATH="/dev/sda" PKNAME="" RM="0" HOTPLUG="0"' 'PATH="/dev/sda1" PKNAME="sda" RM="0" HOTPLUG="0"' 'PATH="/dev/sda2" PKNAME="sda" RM="0" HOTPLUG="0"' 'PATH="/dev/sdb" PKNAME="" RM="0" HOTPLUG="1"' 'PATH="/dev/sdb1" PKNAME="sdb" RM="0" HOTPLUG="0"' 'PATH="/dev/sdb2" PKNAME="sdb" RM="0" HOTPLUG="0"' 'PATH="/dev/mapper/root" PKNAME="sda2" RM="0" HOTPLUG="0"' ;;
@@ -2767,12 +2863,24 @@ esac`)
       ["/run/media/u/T7", "/dev/sdb1", "T7", 2000, 1500, true],
       ["", "/dev/sdb2", "Spare", 300, NaN, true],
     ])
+    // FUSE and network mounts only, a blank in a name made a blank again;
+    // one whose name holds a tab cannot go in a line.
+    assert.deepEqual(parsed.mounts, [`${s.home}/srv/live`, `${s.home}/srv/dead`, `${s.home}/srv/my share`])
     assert.equal(parsed.trashCount, 2)
   })
 
   it("reports free space for a folder", (t) => {
     const s = setup(t)
     assert.deepEqual(Model.parseFree(s.run(["free", s.home]).stdout), { avail: 30, size: 50 })
+  })
+
+  it("reports no free space for a mount that does not answer, rather than waiting on it", (t) => {
+    const s = setup(t)
+    fakeCommand(s.bin, "df", "exec sleep 30")
+    const start = Date.now()
+    assert.equal(s.run(["free", s.home]).stdout, "")
+    const took = Date.now() - start
+    assert.ok(took >= 4500 && took < 15000, `took ${took} ms`)
   })
 
   // Git in the scratch home, so the user's own config (signing, hooks) stays
@@ -3007,6 +3115,26 @@ esac`)
     assert.equal(fs.readFileSync(ran, "utf8"), "mine\n")
   })
 
+  it("gives up on a folder that does not answer, whether looking at it or asking git", async (t) => {
+    const s = setup(t)
+    const stuck = path.join(s.dir, "stuck")
+    const slowGit = path.join(s.dir, "slow-git")
+    for (const d of [stuck, slowGit]) fs.mkdirSync(d)
+    // A look at the folder that never ends in one bin, a git that never
+    // answers in the other.
+    fakeCommand(stuck, "test", 'exec sleep 30')
+    fakeCommand(slowGit, "git", 'exec sleep 30')
+    const start = Date.now()
+    const [looked, asked] = await Promise.all([
+      runScriptAsync("joamag.files", "files.sh", ["git", s.home], { bin: `${stuck}:${s.bin}`, env: s.env }),
+      runScriptAsync("joamag.files", "files.sh", ["git", s.home], { bin: `${slowGit}:${s.bin}`, env: s.env }),
+    ])
+    const took = Date.now() - start
+    assert.equal(looked.stdout, `error\tno folder at ${s.home}\n`)
+    assert.equal(asked.stdout, "")
+    assert.ok(took >= 4500 && took < 15000, `took ${took} ms`)
+  })
+
   it("lists recent files newest first, skipping the ones that are gone", (t) => {
     const s = setup(t)
     write(path.join(s.home, "a b.txt"), "x")
@@ -3093,6 +3221,86 @@ esac`)
     assert.deepEqual(Model.parseNames(s.run(["names", path.join(s.home, "Music")]).stdout).sort(), [".dot", "a.mp3"])
     assert.equal(s.run(["names", path.join(s.home, "none")]).stdout, `error\tno folder at ${s.home}/none\n`)
     assert.equal(s.run(["names"]).status, 1)
+  })
+
+  it("names a folder's entries without reading one, so a stalled mount among them costs nothing", (t) => {
+    const s = setup(t)
+    write(path.join(s.home, "Music", "a b.mp3"))
+    fs.mkdirSync(path.join(s.home, "Music", "dead"))
+    fs.mkdirSync(path.join(s.home, "empty"))
+    // Anything that reads the entries waits for good.
+    fakeCommand(s.bin, "find", "exec sleep 30")
+    fakeCommand(s.bin, "stat", "exec sleep 30")
+    const start = Date.now()
+    assert.deepEqual(Model.parseNames(s.run(["names", path.join(s.home, "Music") + "/"]).stdout).sort(), ["a b.mp3", "dead"])
+    assert.equal(s.run(["names", path.join(s.home, "empty")]).stdout, "")
+    assert.ok(Date.now() - start < 5000)
+  })
+
+  // A folder holding two FUSE mounts, a network one, a data disk, a file, a
+  // hidden file, a folder and two links; the dead mount's stat never ends,
+  // the way one on a server gone away would not.
+  function slowFolder(s) {
+    const srv = path.join(s.home, "srv")
+    write(path.join(srv, "a.txt"), "abc")
+    write(path.join(srv, ".hidden"))
+    for (const d of ["sub", "live", "dead", "disk", "my share"]) fs.mkdirSync(path.join(srv, d), { recursive: true })
+    fs.symlinkSync("a.txt", path.join(srv, "link"))
+    fs.symlinkSync("gone", path.join(srv, "broken"))
+    fakeCommand(s.bin, "stat", 'for a in "$@"; do [[ $a == "$FAKE_STALL" ]] && exec sleep 30; done\nexec /usr/bin/stat "$@"')
+    return srv
+  }
+
+  it("lists a folder around slow mounts, giving up on one that does not answer", (t) => {
+    const s = setup(t)
+    const srv = slowFolder(s)
+    const start = Date.now()
+    const out = s.run(["list", srv], { FAKE_STALL: path.join(srv, "dead") }).stdout
+    const took = Date.now() - start
+    assert.deepEqual(Model.parseStalled(out), [path.join(srv, "dead")])
+    const by = Object.fromEntries(Model.parseEntries(out).map((e) => [e.name, e]))
+    assert.deepEqual(Object.keys(by).sort(), [".hidden", "a.txt", "broken", "dead", "disk", "link", "live", "my share", "sub"])
+    // The mount that did not answer is a folder with no date; the others,
+    // the slow ones that answered included, are read as usual.
+    assert.equal(by.dead.dir, true)
+    assert.ok(Number.isNaN(by.dead.modified))
+    for (const name of ["live", "my share", "disk", "sub"]) assert.equal(by[name].dir, true, name)
+    assert.ok(Number.isFinite(by.live.modified))
+    assert.equal(by["a.txt"].size, 3)
+    assert.equal(by[".hidden"].hidden, true)
+    // A link is what it points to, a broken one itself.
+    assert.equal(by.link.dir, false)
+    assert.equal(by.link.size, 3)
+    assert.equal(by.broken.dir, false)
+    assert.equal(by.broken.size, 4)
+    assert.ok(Number.isFinite(by.broken.modified))
+    // The dead mount had its two seconds, and no more.
+    assert.ok(took >= 1900 && took < 10000, `took ${took} ms`)
+  })
+
+  it("lists nothing on a mount that does not answer, only the mount", async (t) => {
+    const s = setup(t)
+    const srv = slowFolder(s)
+    fs.mkdirSync(path.join(srv, "dead", "inner"))
+    const env = { ...s.env, FAKE_STALL: path.join(srv, "dead") }
+    const results = await Promise.all([path.join(srv, "dead"), path.join(srv, "dead", "inner")].map((dir) => runScriptAsync("joamag.files", "files.sh", ["list", dir], { bin: s.bin, env })))
+    for (const result of results) {
+      assert.equal(result.stdout, `stalled\t${srv}/dead\n`)
+      assert.equal(result.status, 0)
+    }
+  })
+
+  it("lists a folder clear of slow mounts at once, and refuses a missing one", (t) => {
+    const s = setup(t)
+    write(path.join(s.home, "Music", "a b.mp3"), "xy")
+    fs.mkdirSync(path.join(s.home, "empty"))
+    const start = Date.now()
+    const list = Model.parseEntries(s.run(["list", path.join(s.home, "Music") + "/"]).stdout)
+    assert.deepEqual(list.map((e) => [e.path, e.dir, e.size]), [[`${s.home}/Music/a b.mp3`, false, 2]])
+    assert.ok(Date.now() - start < 1500)
+    assert.equal(s.run(["list", path.join(s.home, "empty")]).stdout, "")
+    assert.equal(s.run(["list", path.join(s.home, "none")]).stdout, `error\tno folder at ${s.home}/none\n`)
+    assert.equal(s.run(["list"]).status, 1)
   })
 
   it("lists the apps that open a file, the default first", (t) => {
@@ -3861,6 +4069,21 @@ esac`)
       "shell joamag.files summon",
       `shell joamag.files go ${s.home}/Music`,
     ])
+  })
+
+  it("hands a path on a mount that does not answer to the widget, rather than waiting on it", (t) => {
+    const s = setup(t)
+    const m = manager(s)
+    const dead = path.join(s.home, "srv", "dead")
+    fs.mkdirSync(dead, { recursive: true })
+    // A look at the path never ends, the way one on a server gone away would not.
+    fakeCommand(s.bin, "test", '[[ $2 == "$FAKE_STALL" ]] && exec sleep 30\nexec /usr/bin/test "$@"')
+    const start = Date.now()
+    assert.equal(s.run(["open", dead], { ...m.env, FAKE_STALL: dead }).stdout, "")
+    const took = Date.now() - start
+    // The widget shows it, and says it does not answer.
+    assert.deepEqual(s.log(), [`shell joamag.files go ${dead}`])
+    assert.ok(took >= 1900 && took < 10000, `took ${took} ms`)
   })
 
   it("hands folders to the previous file manager without the widget, and remote ones always", (t) => {

@@ -44,6 +44,9 @@ Panel {
   // space of the filesystem the folder on screen lives on, and the git
   // repository it is in.
   property var placesData: Model.parsePlaces("")
+  // The places have been read once, and with them the mounts that may stop
+  // answering: until then the folder model reads nothing.
+  property bool placesRead: false
   property var freeSpace: Model.parseFree("")
   property var git: Model.parseGit("")
 
@@ -217,6 +220,10 @@ Panel {
   readonly property bool inTrash: location === Model.TRASH
   readonly property bool inRecent: location === Model.RECENT
   readonly property bool inFolder: !Model.isVirtual(location)
+  // The folder on screen is on or around a FUSE or network mount: files.sh
+  // lists it, giving up on a mount that stopped answering, since the folder
+  // model would wait on that one and the next folder change on the model.
+  readonly property bool slowFolder: inFolder && placesRead && Model.mountAt(location, placesData.mounts) !== ""
   // The repository while the folder on screen is inside it, for the status
   // line and the rows' marks; null anywhere else.
   readonly property var gitShown: inFolder && Model.isUnder(location, git.root) ? git : null
@@ -640,6 +647,7 @@ Panel {
       loadArchive(archiveAt.archive, undefined, false)
     } else {
       showListed()
+      readListing()
       // The preview moves to the new folder at once, rather than staying a
       // moment on the entry the cursor had in the folder left behind.
       previewTimer.stop()
@@ -666,6 +674,45 @@ Panel {
     if (!placesProc.running) placesProc.running = true
   }
 
+  // Whether a folder model may read the folder at PATH. Qt's folder model
+  // reads every entry while holding a lock the next folder change waits on,
+  // so a mount that stopped answering, on the folder or right inside it,
+  // would hold the whole shell; those folders are files.sh's to list.
+  function modelSafe(path) {
+    return placesRead && Model.mountAt(path, placesData.mounts) === ""
+  }
+
+  // A read asked for while one runs goes once that one ends, and what that
+  // one finds is only kept if the folder is still the one on screen.
+  function readListing() {
+    if (!slowFolder) return
+    if (listProc.running) {
+      listProc.again = true
+      return
+    }
+    listProc.target = location
+    listProc.command = [scriptPath, "list", location]
+    listProc.running = true
+  }
+
+  // A slow folder's entries from files.sh, in place of the folder model's
+  // rows. A mount in it that did not answer shows as a folder with no date;
+  // a folder on one shows empty, saying why the first time it is read.
+  function applyListing(raw) {
+    if (listProc.target !== location || !slowFolder) return
+    if (!shown) {
+      folderDirty = true
+      return
+    }
+    folderDirty = false
+    var dead = Model.mountFor(location, Model.parseStalled(raw))
+    if (dead !== "" && readFolder !== location) showToast("Cannot read " + Model.baseName(dead) + ": it does not answer")
+    var out = Model.keepEntries(entryCache, Model.parseEntries(raw))
+    var next = {}
+    for (var i = 0; i < out.length; i++) next[out[i].path] = out[i]
+    showFolder(out, next, listedFolder === location && Model.sameListing(out, folderEntries))
+  }
+
   // A read asked for while one runs goes once that one ends, and what that
   // one finds is only kept if the folder is still the one on screen.
   function readGit() {
@@ -686,6 +733,8 @@ Panel {
   // refresh that changes nothing changes nothing on screen. While nothing
   // shows the folder it is only marked to be read on show.
   function snapshotFolder() {
+    // A slow folder is files.sh's to list; the model holds none of it.
+    if (slowFolder) return
     if (!shown) {
       folderDirty = true
       return
@@ -715,6 +764,12 @@ Panel {
       next[path] = entry
       out.push(entry)
     }
+    showFolder(out, next, same)
+  }
+
+  // A listing of the folder on screen, from the folder model or files.sh,
+  // with its entries by path; SAME when nothing in it changed.
+  function showFolder(out, next, same) {
     entryCache = next
     listingCache = Model.rememberListing(listingCache, location, out)
     readFolder = location
@@ -2488,14 +2543,20 @@ Panel {
     previewPages = 0
   }
 
-  onShownChanged: if (shown && folderDirty) snapshotFolder()
+  onShownChanged: {
+    if (!shown || !folderDirty) return
+    if (slowFolder) readListing()
+    else snapshotFolder()
+  }
+  // A folder turns slow once the places name its mount, or a mount appears.
+  onSlowFolderChanged: readListing()
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
 
   FolderListModel {
     id: folderModel
-    folder: root.inFolder ? Model.fileUrl(root.location) : ""
+    folder: root.inFolder && root.modelSafe(root.location) ? Model.fileUrl(root.location) : ""
     showDirsFirst: true
     showDotAndDotDot: false
     showHidden: true
@@ -2624,6 +2685,15 @@ Panel {
     onTriggered: root.refreshPlaces()
   }
 
+  // A slow folder has no folder model following it, so it is listed again
+  // every few seconds while it is on screen; a read still running is left
+  // to finish.
+  Timer {
+    interval: 5000
+    running: root.shown && root.slowFolder
+    repeat: true
+    onTriggered: if (!listProc.running) root.readListing()
+  }
   // Staging, a commit or a checkout made elsewhere changes no file on
   // screen, so git is read again every few seconds while a repository is;
   // a read still running is left to finish.
@@ -2637,7 +2707,24 @@ Panel {
   Process {
     id: placesProc
     command: [root.scriptPath, "places"]
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.placesData = Model.parsePlaces(text) }
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.placesData = Model.parsePlaces(text)
+        root.placesRead = true
+      }
+    }
+  }
+  Process {
+    id: listProc
+    property string target: ""
+    property bool again: false
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applyListing(text) }
+    onExited: {
+      if (!again) return
+      again = false
+      root.readListing()
+    }
   }
 
   Process {
@@ -5387,6 +5474,9 @@ Panel {
     // Read since the folder was set, or known from the listing cache: until
     // then an empty column says nothing rather than "Empty folder".
     property bool listed: false
+    // On or around a FUSE or network mount: files.sh lists it, not the
+    // folder model.
+    readonly property bool slow: folderPath !== "" && root.placesRead && !root.modelSafe(folderPath)
 
     // Shows a listing sorted and filtered the way the view is, unless it is
     // what is on screen already, so a column read again unchanged keeps its
@@ -5400,15 +5490,31 @@ Panel {
     }
 
     // A folder seen lately shows at once from the listing cache; the folder
-    // model's own read follows.
+    // model's own read follows, or files.sh's for a slow folder.
     function load() {
       listed = false
       var seen = folderPath !== "" ? root.listingCache[folderPath] : undefined
       if (seen) show(seen)
       else columnEntries = []
+      readList()
+    }
+
+    // A folder asked for while one is read is read once that one ends.
+    function readList() {
+      if (!slow || columnListProc.running) return
+      columnListProc.target = folderPath
+      columnListProc.command = [root.scriptPath, "list", folderPath]
+      columnListProc.running = true
     }
 
     function snapshot() {
+      // A slow folder is files.sh's to list: the cache shows it again, the
+      // way the view sorts and filters now.
+      if (slow) {
+        var seen = root.listingCache[folderPath]
+        if (seen) show(seen)
+        return
+      }
       // Half read, the folder would show as empty or cut short.
       if (folderPath === "" || columnModel.status === FolderListModel.Loading) return
       var out = []
@@ -5435,11 +5541,27 @@ Panel {
 
     onFolderPathChanged: load()
     onOpenPathChanged: revealOpen()
+    onSlowChanged: readList()
     Component.onCompleted: load()
+
+    Process {
+      id: columnListProc
+      property string target: ""
+      stdout: StdioCollector {
+        waitForEnd: true
+        onStreamFinished: {
+          if (columnListProc.target !== column.folderPath) return
+          var out = Model.parseEntries(text)
+          root.listingCache = Model.rememberListing(root.listingCache, column.folderPath, out)
+          column.show(out)
+        }
+      }
+      onExited: if (columnListProc.target !== column.folderPath) column.readList()
+    }
 
     FolderListModel {
       id: columnModel
-      folder: column.folderPath !== "" ? Model.fileUrl(column.folderPath) : ""
+      folder: column.folderPath !== "" && root.modelSafe(column.folderPath) ? Model.fileUrl(column.folderPath) : ""
       showDirsFirst: true
       showDotAndDotDot: false
       showHidden: true
@@ -5764,7 +5886,7 @@ Panel {
 
     FolderListModel {
       id: previewFolder
-      folder: previewRoot.hasEntry && previewRoot.entry.dir && !previewRoot.member ? Model.fileUrl(previewRoot.entry.path) : ""
+      folder: previewRoot.hasEntry && previewRoot.entry.dir && !previewRoot.member && root.modelSafe(previewRoot.entry.path) ? Model.fileUrl(previewRoot.entry.path) : ""
       showHidden: root.showHidden
       showDotAndDotDot: false
     }
@@ -6053,7 +6175,7 @@ Panel {
           Repeater {
             model: {
               var rows = Model.previewFacts(previewRoot.entry, root.home, {
-                items: previewRoot.member ? undefined : previewFolder.count,
+                items: previewRoot.member || !previewRoot.hasEntry || !root.modelSafe(previewRoot.entry.path) ? undefined : previewFolder.count,
                 pages: previewRoot.kind === "pdf" ? pageImage.frameCount : 0
               })
               var flat = []
@@ -7204,7 +7326,8 @@ Panel {
     }
 
     function snapshotContents() {
-      if (kind !== "dir" || contentsModel.status === FolderListModel.Loading) return
+      // A slow folder shows what the listing cache holds; the model reads none.
+      if (kind !== "dir" || !entry || !root.modelSafe(entry.path) || contentsModel.status === FolderListModel.Loading) return
       var out = []
       for (var i = 0; i < contentsModel.count; i++) {
         out.push(Model.makeEntry({
@@ -7275,7 +7398,7 @@ Panel {
 
     FolderListModel {
       id: contentsModel
-      folder: lookLayer.kind === "dir" && lookLayer.entry && !Model.isArchiveLocation(lookLayer.entry.path) ? Model.fileUrl(lookLayer.entry.path) : ""
+      folder: lookLayer.kind === "dir" && lookLayer.entry && !Model.isArchiveLocation(lookLayer.entry.path) && root.modelSafe(lookLayer.entry.path) ? Model.fileUrl(lookLayer.entry.path) : ""
       showDirsFirst: true
       showDotAndDotDot: false
       showHidden: true
