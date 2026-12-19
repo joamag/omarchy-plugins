@@ -2340,7 +2340,9 @@ Panel {
       return
     }
     if (chooser.kind === "save" || chooser.kind === "savefiles") {
-      if (readFolder !== location) {
+      // A change waiting to be read may be the very name.
+      if (readFolder === location && snapshotTimer.running) snapshotFolder()
+      if (readFolder !== location || pass) {
         chooserWaiting = location
         return
       }
@@ -2719,7 +2721,11 @@ Panel {
   Timer {
     id: restTimer
     interval: 1000
-    onTriggered: root.resting = true
+    onTriggered: {
+      root.resting = true
+      // The model says so only once it follows the next one.
+      if (!root.slowFolder) root.readFolder = ""
+    }
   }
 
   // What was kept to show a folder or an archive again at once goes after a
