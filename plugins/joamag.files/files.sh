@@ -731,32 +731,32 @@ page_sizes() {
     }'
 }
 
+# The answer for the PDF at PATH, the INDEXth given, held until it is whole
+# and no other is being written.
+page_answer() {
+  local sizes lock_fd
+  sizes=$(page_sizes "$2")
+  exec {lock_fd}<"$HERE/files.sh"
+  flock "$lock_fd"
+  printf 'pages\t%s\n%s\n' "$1" "${sizes:+$sizes$'\n'}"
+}
+
 # The page sizes of each PDF given, for the widget to ask Qt for a page at
 # just the size it is drawn. Qt reads a page given any other size large
 # enough to cover it, and has no limit, so one page much longer than it is
 # wide could use up the memory. They are read several at once, and each is
-# written as it is done, so one that takes long holds up no other.
+# written as it is done, so one that takes long holds up no other. None of
+# it goes through a file, which would stay behind as the shell closes.
 pages() {
-  local dir path pid i=0
-  local -A reading=()
+  local path i=0
   (( $# )) || fail "path required"
   command -v pdfinfo >/dev/null 2>&1 || fail "pdfinfo is not installed"
-  dir=$(mktemp -d "${TMPDIR:-/tmp}/files-pages.XXXXXX") || fail "no room for the page sizes"
-  while (( $# || ${#reading[@]} )); do
-    if (( $# && ${#reading[@]} < PAGES_JOBS )); then
-      path=$1
-      shift
-      page_sizes "$path" >"$dir/$i" &
-      reading[$!]=$((i++))
-      continue
-    fi
-    wait -n -p pid "${!reading[@]}"
-    printf 'pages\t%s\n' "${reading[$pid]}"
-    cat "$dir/${reading[$pid]}"
-    printf '\n'
-    unset "reading[$pid]"
+  for path in "$@"; do
+    (( i < PAGES_JOBS )) || wait -n
+    page_answer "$i" "$path" &
+    i=$((i + 1))
   done
-  rm -rf -- "$dir"
+  wait
 }
 
 # bsdtar reads member names as patterns; a name with [ * ? or \ in it is
