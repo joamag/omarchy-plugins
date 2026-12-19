@@ -339,6 +339,9 @@ function parseArchiveListing(raw, nowMs) {
   var out = []
   var lines = String(raw || "").split("\n")
   var re = /^(\S)\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s+([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{1,2}:\d{2}|\d{4})\s(.+)$/
+  // Most members carry the date of the one before them.
+  var stamp = ""
+  var modified = NaN
   function add(inner, dir, size, modified) {
     if (inner === "" || byPath[inner]) {
       if (byPath[inner] && dir && isFinite(modified)) byPath[inner].modified = modified
@@ -354,23 +357,30 @@ function parseArchiveListing(raw, nowMs) {
     var name = m[6]
     if (m[1] === "l") name = name.replace(/ -> .*$/, "")
     else if (m[1] === "h") name = name.replace(/ link to .*$/, "")
-    name = name.replace(/^\.\//, "")
-    var dir = m[1] === "d" || /\/$/.test(name)
-    name = name.replace(/^\/+|\/+$/g, "")
+    if (name.charAt(0) === ".") name = name.replace(/^\.\//, "")
+    var slash = name.charAt(name.length - 1) === "/"
+    var dir = m[1] === "d" || slash
+    if (slash || name.charAt(0) === "/") name = name.replace(/^\/+|\/+$/g, "")
     if (name === "" || name === ".") continue
-    var month = MONTH_INDEX[m[3]]
-    var date
-    if (m[5].indexOf(":") >= 0) {
-      var hm = m[5].split(":")
-      date = new Date(now.getFullYear(), month, Number(m[4]), Number(hm[0]), Number(hm[1]))
-      // A time means within the last six months, so a later date is last year's.
-      if (date.getTime() > now.getTime() + 86400000) date.setFullYear(now.getFullYear() - 1)
-    } else {
-      date = new Date(Number(m[5]), month, Number(m[4]))
+    if (stamp !== m[3] + m[4] + " " + m[5]) {
+      stamp = m[3] + m[4] + " " + m[5]
+      var month = MONTH_INDEX[m[3]]
+      var date
+      if (m[5].indexOf(":") >= 0) {
+        var hm = m[5].split(":")
+        date = new Date(now.getFullYear(), month, Number(m[4]), Number(hm[0]), Number(hm[1]))
+        // A time means within the last six months, so a later date is last year's.
+        if (date.getTime() > now.getTime() + 86400000) date.setFullYear(now.getFullYear() - 1)
+      } else {
+        date = new Date(Number(m[5]), month, Number(m[4]))
+      }
+      modified = date.getTime()
     }
-    var parts = name.split("/")
-    for (var j = 1; j < parts.length; j++) add(parts.slice(0, j).join("/"), true, NaN, NaN)
-    add(name, dir, Number(m[2]), date.getTime())
+    // The folders above it, up to one listed already.
+    var above = []
+    for (var cut = name.lastIndexOf("/"); cut > 0 && !byPath[name.slice(0, cut)]; cut = name.lastIndexOf("/", cut - 1)) above.push(name.slice(0, cut))
+    while (above.length > 0) add(above.pop(), true, NaN, NaN)
+    add(name, dir, Number(m[2]), modified)
   }
   return out
 }
@@ -430,6 +440,23 @@ function extractTarget(members, archiveName, names) {
 // archive, so the files land where they are pasted rather than under it.
 function stripCount(inner) {
   return inner ? String(inner).split("/").length : 0
+}
+
+var ARCHIVE_CACHE_MAX = 8
+
+// ARCHIVES, the listings read by the archive's path, with LISTING for the
+// one at PATH. The oldest go past ARCHIVE_CACHE_MAX, though never one of
+// INUSE: each can hold many thousands of members.
+function rememberArchive(archives, path, listing, inUse) {
+  var out = {}
+  var keys = Object.keys(archives || {}).filter(function(k) { return k !== path })
+  var over = keys.length + 1 - ARCHIVE_CACHE_MAX
+  for (var i = 0; i < keys.length; i++) {
+    if (over > 0 && (inUse || []).indexOf(keys[i]) < 0) over--
+    else out[keys[i]] = archives[keys[i]]
+  }
+  out[path] = listing
+  return out
 }
 
 // EXTRACTED, the copies taken out of archives by their location inside
@@ -768,10 +795,13 @@ function serializeTabs(tabs) {
   return out
 }
 
-// Going somewhere drops the forward history, the way a browser does.
+var HISTORY_MAX = 100
+
+// Going somewhere drops the forward history, the way a browser does, and
+// what is more than HISTORY_MAX steps back.
 function navigateTab(tab, path) {
   if (!tab || !path || path === tab.path) return tab
-  var history = tab.history.slice(0, tab.pos + 1)
+  var history = tab.history.slice(Math.max(0, tab.pos + 2 - HISTORY_MAX), tab.pos + 1)
   history.push(path)
   return { path: path, view: tab.view, history: history, pos: history.length - 1 }
 }
@@ -1227,18 +1257,22 @@ function settleMoves(before, after, max) {
 
 var LISTING_CACHE_MAX = 32
 var LISTING_CACHE_BIG = 5000
+var LISTING_CACHE_ALL = 20000
 
 // Listings of folders seen lately, by path, oldest first, so a folder shown
 // again is on screen at once while it is read again. The oldest go past
-// MAX, and a folder of more than LISTING_CACHE_BIG entries is not kept, to
-// hold memory in bounds.
+// MAX, or past LISTING_CACHE_ALL entries between them, and a folder of more
+// than LISTING_CACHE_BIG is not kept, to hold memory in bounds.
 function rememberListing(cache, path, entries, max) {
   var limit = max || LISTING_CACHE_MAX
   var old = cache || {}
   var keys = Object.keys(old).filter(function(k) { return k !== path })
   var keep = String(path || "") !== "" && Array.isArray(entries) && entries.length <= LISTING_CACHE_BIG
   var out = {}
-  for (var i = Math.max(0, keys.length - (keep ? limit - 1 : limit)); i < keys.length; i++) out[keys[i]] = old[keys[i]]
+  var first = keys.length
+  var room = LISTING_CACHE_ALL - (keep ? entries.length : 0)
+  while (first > Math.max(0, keys.length - (keep ? limit - 1 : limit)) && (room -= old[keys[first - 1]].length) >= 0) first--
+  for (var i = first; i < keys.length; i++) out[keys[i]] = old[keys[i]]
   if (keep) out[path] = entries
   return out
 }

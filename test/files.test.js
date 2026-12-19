@@ -313,6 +313,14 @@ describe("parseArchiveListing", () => {
     assert.ok(Number.isNaN(members[0].size))
   })
 
+  it("lists each folder once, above what it holds, however the paths are written", () => {
+    const line = (name, mode = "-") => `${mode}rw-r--r--  0 a b 1 Jan  1  2024 ${name}`
+    const listed = Model.parseArchiveListing([line("./a/b/c/1"), line("a/b/c/2"), line("/a/b/3/"), line("a/", "d"), line("./", "d"), line("x//y")].join("\n"), LISTING_NOW)
+    assert.deepEqual(listed.map((m) => m.inner), ["a", "a/b", "a/b/c", "a/b/c/1", "a/b/c/2", "a/b/3", "x", "x/", "x//y"])
+    assert.deepEqual(listed.filter((m) => m.dir).map((m) => m.inner), ["a", "a/b", "a/b/c", "a/b/3", "x", "x/"])
+    assert.equal(listed[0].modified, new Date(2024, 0, 1).getTime())
+  })
+
   it("keeps members named like what objects inherit", () => {
     const odd = Model.parseArchiveListing("-rw-r--r-- 0 a b 1 Jan  1  2024 toString\n-rw-r--r-- 0 a b 2 Jan  1  2024 __proto__/x", LISTING_NOW)
     assert.deepEqual(odd.map((m) => m.inner), ["toString", "__proto__", "__proto__/x"])
@@ -369,6 +377,29 @@ describe("stripCount", () => {
     assert.equal(Model.stripCount(""), 0)
     assert.equal(Model.stripCount("docs"), 1)
     assert.equal(Model.stripCount("docs/sub"), 2)
+  })
+})
+
+describe("rememberArchive", () => {
+  it("keeps the listings read last", () => {
+    let archives = {}
+    for (let i = 0; i < 12; i++) archives = Model.rememberArchive(archives, `/${i}.zip`, { members: [i] }, [])
+    assert.deepEqual(Object.keys(archives), ["/4.zip", "/5.zip", "/6.zip", "/7.zip", "/8.zip", "/9.zip", "/10.zip", "/11.zip"])
+    // Read again, one is the newest.
+    archives = Model.rememberArchive(archives, "/4.zip", { members: [44] }, [])
+    assert.equal(Object.keys(archives).length, Model.ARCHIVE_CACHE_MAX)
+    assert.equal(Object.keys(archives).pop(), "/4.zip")
+    assert.deepEqual(archives["/4.zip"], { members: [44] })
+  })
+
+  it("never lets go of one in use, and leaves the old ones as they were", () => {
+    let archives = { "/open.zip": { members: [0] } }
+    const before = archives
+    for (let i = 0; i < 12; i++) archives = Model.rememberArchive(archives, `/${i}.zip`, { members: [i] }, ["/open.zip", ""])
+    assert.equal(Object.keys(archives).length, Model.ARCHIVE_CACHE_MAX)
+    assert.deepEqual(archives["/open.zip"], { members: [0] })
+    assert.deepEqual(Object.keys(before), ["/open.zip"])
+    assert.deepEqual(Object.keys(Model.rememberArchive(null, "/a.zip", {}, null)), ["/a.zip"])
   })
 })
 
@@ -795,6 +826,20 @@ describe("navigateTab", () => {
     assert.equal(Model.navigateTab(tab, "/a"), tab)
     assert.equal(Model.navigateTab(tab, ""), tab)
     assert.equal(Model.navigateTab(null, "/x"), null)
+  })
+
+  it("forgets the steps too far back", () => {
+    let tab = Model.newTab("/0", "list")
+    for (let i = 1; i < 250; i++) tab = Model.navigateTab(tab, `/${i}`)
+    assert.equal(tab.history.length, Model.HISTORY_MAX)
+    assert.equal(tab.history[0], `/${250 - Model.HISTORY_MAX}`)
+    assert.equal(tab.history[tab.pos], "/249")
+    tab = Model.tabBack(tab)
+    assert.equal(tab.path, "/248")
+    // With some forward history dropped, none of what is behind goes.
+    tab = Model.navigateTab(tab, "/x")
+    assert.equal(tab.history.length, Model.HISTORY_MAX)
+    assert.deepEqual(tab.history.slice(-2), ["/248", "/x"])
   })
 })
 
@@ -1464,6 +1509,17 @@ describe("rememberListing", () => {
     assert.deepEqual(old, { "/a": [1] })
     assert.deepEqual(Object.keys(next), ["/a", "/b"])
     assert.equal(Object.keys(Model.rememberListing(null, "/a", [1])).length, 1)
+  })
+
+  it("holds no more entries than it may between them", () => {
+    const some = (n) => new Array(n).fill(0)
+    let cache = {}
+    for (let i = 0; i < 6; i++) cache = Model.rememberListing(cache, `/f${i}`, some(5000))
+    assert.deepEqual(Object.keys(cache), ["/f2", "/f3", "/f4", "/f5"])
+    // One that does not fit goes with all that is older, small ones too.
+    cache = Model.rememberListing({ "/small": some(1), "/a": some(5000), "/b": some(5000), "/c": some(5000) }, "/d", some(5000))
+    assert.deepEqual(Object.keys(cache), ["/a", "/b", "/c", "/d"])
+    assert.ok(Object.values(cache).reduce((sum, list) => sum + list.length, 0) <= Model.LISTING_CACHE_ALL)
   })
 
   it("drops a folder too big to keep, or with no path or listing", () => {

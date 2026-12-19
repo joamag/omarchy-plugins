@@ -70,6 +70,14 @@ Panel {
   property int previewDrag: 0
   // The folder changed while nothing showed it; read it again on show.
   property bool folderDirty: false
+  // Nothing has shown the widget for a moment: no folder is followed, since
+  // Qt reads a folder again, all of it, at every change in it.
+  property bool resting: true
+  // A read of the folder model's rows under way, a part at a time, whether
+  // the folder changed meanwhile, and when the last one was.
+  property var pass: null
+  property bool passAgain: false
+  property double readAt: 0
   // Search results stream in and are added a batch at a time.
   property var searchBuffer: []
   property bool searchRestart: false
@@ -210,6 +218,9 @@ Panel {
   readonly property bool typeToJump: setting("typeToJump", false) === true
   readonly property string sortKey: Model.normalizeSortKey(setting("sortKey", "name"))
   readonly property bool sortDescending: setting("sortDescending", false) === true
+  // Both at once, for what sorts by them: a click on a column can change the
+  // two, and a big folder is only to be sorted once for it.
+  readonly property string sortOrder: Model.normalizeSortKey(setting("sortKey", "name")) + (setting("sortDescending", false) === true ? " down" : " up")
   readonly property int columnWidth: Model.columnWidth(setting("columnWidth", Model.COLUMN_WIDTH))
   readonly property int sidebarWidth: Model.sidebarWidth(setting("sidebarWidth", Model.SIDEBAR_WIDTH))
   readonly property int previewWidth: Model.previewWidth(setting("previewWidth", Model.PREVIEW_WIDTH))
@@ -263,7 +274,8 @@ Panel {
     else if (inArchive) base = archiveListing && archiveListing.members ? Model.archiveEntries(archiveListing.members, archiveAt.archive, archiveAt.inner) : []
     else if (deep) base = searchEntries
     // Recent keeps its newest-first order.
-    return inRecent ? base : Model.sortEntries(base, sortKey, sortDescending)
+    var order = sortOrder.split(" ")
+    return inRecent ? base : Model.sortEntries(base, order[0], order[1] === "down")
   }
   readonly property var entries: Model.filterEntries(sortedEntries, deep ? "" : query, showHidden || deep)
   // The views are handed how many entries there are and read each visible
@@ -675,6 +687,16 @@ Panel {
     folderEntries = seen || []
   }
 
+  function forget() {
+    listingCache = ({})
+    if (!inArchive) archives = ({})
+    if (folderEntries.length <= Model.LISTING_CACHE_BIG) return
+    if (cursorEntry) pendingSelect = cursorEntry.path
+    entryCache = ({})
+    listedFolder = ""
+    folderEntries = []
+  }
+
   function refreshPlaces() {
     if (!placesProc.running) placesProc.running = true
   }
@@ -744,32 +766,68 @@ Panel {
       folderDirty = true
       return
     }
-    // Half read, the folder would show as empty or cut short.
-    if (folderModel.status === FolderListModel.Loading) return
+    // Half read, the folder would show as empty or cut short, and followed
+    // again only now, it has yet to be read.
+    if (String(folderModel.folder) === "" || folderModel.status === FolderListModel.Loading) return
     // This read takes in every change so far, so a wait for one is over.
     snapshotTimer.stop()
     folderDirty = false
-    var cache = entryCache
-    var next = {}
-    var out = []
+    passAgain = false
     var old = listedFolder === location ? folderEntries : []
-    var same = folderModel.count === old.length
-    for (var i = 0; i < folderModel.count; i++) {
+    pass = { folder: location, at: 0, next: {}, out: [], old: old, same: folderModel.count === old.length }
+    readRows()
+  }
+
+  // Goes on with the read under way, for long enough to fill a small folder
+  // at once and yet hold up nothing else in a big one.
+  function readRows() {
+    var read = pass
+    if (!read) return
+    if (read.folder !== location || !shown || folderModel.status === FolderListModel.Loading) {
+      pass = null
+      if (!shown) folderDirty = true
+      return
+    }
+    var cache = entryCache
+    var until = Date.now() + 12
+    while (read.at < folderModel.count && (read.at % 100 !== 0 || Date.now() < until)) {
+      var i = read.at++
       var path = folderModel.get(i, "filePath")
+      // A row that moved while this went on may come twice, or be gone; the
+      // change is read after this.
+      if (!path || read.next[path]) {
+        read.same = false
+        continue
+      }
       var size = folderModel.get(i, "fileSize")
       var modified = folderModel.get(i, "fileModified")
       var time = modified ? modified.getTime() : NaN
       var entry = cache[path]
       if (!entry || entry.modified !== time || (!entry.dir && entry.size !== size)) {
         entry = Model.makeEntry({ path: path, dir: folderModel.get(i, "fileIsDir") === true, size: size, modified: time })
-        same = false
-      } else if (same && old[i] !== entry) {
-        same = false
+        read.same = false
+      } else if (read.same && read.old[i] !== entry) {
+        read.same = false
       }
-      next[path] = entry
-      out.push(entry)
+      read.next[path] = entry
+      read.out.push(entry)
     }
-    showFolder(out, next, same)
+    if (read.at < folderModel.count) {
+      rowsTimer.start()
+      return
+    }
+    pass = null
+    readAt = Date.now()
+    showFolder(read.out, read.next, read.same && read.out.length === read.old.length)
+    if (passAgain) snapshotTimer.start()
+  }
+
+  // The folder on screen changed. A change shows at once, and those that
+  // follow it closely wait for one read between them.
+  function folderChanged() {
+    if (pass) passAgain = true
+    else if (readFolder !== location || Date.now() - readAt >= snapshotTimer.interval) Qt.callLater(root.snapshotFolder)
+    else if (!snapshotTimer.running) snapshotTimer.start()
   }
 
   // A listing of the folder on screen, from the folder model or files.sh,
@@ -1364,11 +1422,13 @@ Panel {
     var held = archives[path]
     if (held && !force && (held.loading || modified === undefined || held.modified === modified)) return
     extracted = Model.withoutMembers(extracted, path)
-    var next = Object.assign({}, archives)
-    next[path] = { members: held ? held.members : null, modified: modified, error: "", loading: true }
-    archives = next
+    setArchive(path, { members: held ? held.members : null, modified: modified, error: "", loading: true })
     if (archiveWanted.indexOf(path) < 0) archiveWanted = archiveWanted.concat([path])
     nextArchive()
+  }
+
+  function setArchive(path, listing) {
+    archives = Model.rememberArchive(archives, path, listing, [archiveAt ? archiveAt.archive : "", extractJob ? extractJob.archive : ""])
   }
 
   function nextArchive() {
@@ -1381,11 +1441,10 @@ Panel {
 
   function applyArchive(path, raw) {
     var errors = Model.parseResult(raw).errors
-    var next = Object.assign({}, archives)
-    var held = next[path] || {}
-    next[path] = { members: Model.parseArchiveListing(raw, Date.now()), modified: held.modified, error: errors.length > 0 ? errors[errors.length - 1] : "", loading: false }
-    archives = next
-    if (inArchive && archiveAt.archive === path && next[path].error !== "") lastError = "Cannot read " + Model.baseName(path) + ": " + next[path].error
+    var held = archives[path] || {}
+    var error = errors.length > 0 ? errors[errors.length - 1] : ""
+    setArchive(path, { members: Model.parseArchiveListing(raw, Date.now()), modified: held.modified, error: error, loading: false })
+    if (inArchive && archiveAt.archive === path && error !== "") lastError = "Cannot read " + Model.baseName(path) + ": " + error
     if (extractJob && extractJob.archive === path) advanceExtract()
   }
 
@@ -2587,7 +2646,15 @@ Panel {
   }
 
   onShownChanged: {
-    if (!shown || !folderDirty) return
+    if (!shown) {
+      restTimer.start()
+      forgetTimer.start()
+      return
+    }
+    restTimer.stop()
+    forgetTimer.stop()
+    resting = false
+    if (!folderDirty) return
     if (slowFolder) readListing()
     else snapshotFolder()
   }
@@ -2599,33 +2666,53 @@ Panel {
 
   FolderListModel {
     id: folderModel
-    folder: root.inFolder && root.modelSafe(root.location) ? Model.fileUrl(root.location) : ""
+    folder: !root.resting && root.inFolder && root.modelSafe(root.location) ? Model.fileUrl(root.location) : ""
     showDirsFirst: true
     showDotAndDotDot: false
     showHidden: true
     showOnlyReadable: false
     caseSensitive: false
-    // A folder just opened shows as soon as it is read.
-    onStatusChanged: if (status === FolderListModel.Ready) Qt.callLater(root.snapshotFolder)
+    onStatusChanged: if (status === FolderListModel.Ready) root.folderChanged()
     onFolderChanged: root.readFolder = ""
   }
 
-  // Changes on disk come in bursts (a download, a build); they are read a
-  // moment after the burst settles, longer for a big folder, so a folder
-  // that never stops changing never keeps the shell busy. Renames and
-  // in-place changes keep the count, so the row signals are followed too.
+  // Changes on disk come in bursts (a download, a build); they are read
+  // once a moment, a longer one for a big folder, so a folder that never
+  // stops changing never keeps the shell busy. Renames and in-place changes
+  // keep the count, so the row signals are followed too.
   Connections {
     target: folderModel
-    function onDataChanged() { snapshotTimer.restart() }
-    function onRowsInserted() { snapshotTimer.restart() }
-    function onRowsRemoved() { snapshotTimer.restart() }
-    function onModelReset() { snapshotTimer.restart() }
+    function onDataChanged() { root.folderChanged() }
+    function onRowsInserted() { root.folderChanged() }
+    function onRowsRemoved() { root.folderChanged() }
+    function onModelReset() { root.folderChanged() }
+  }
+
+  Timer {
+    id: rowsTimer
+    interval: 1
+    onTriggered: root.readRows()
   }
 
   Timer {
     id: snapshotTimer
     interval: Math.min(1500, 150 + Math.floor(root.folderEntries.length / 10))
     onTriggered: root.snapshotFolder()
+  }
+
+  // Once it has faded out, and not for a popup closed and opened again.
+  Timer {
+    id: restTimer
+    interval: 1000
+    onTriggered: root.resting = true
+  }
+
+  // What was kept to show a folder or an archive again at once goes after a
+  // minute unused, and with it a folder too big to keep.
+  Timer {
+    id: forgetTimer
+    interval: 60000
+    onTriggered: root.forget()
   }
 
   // Tabs only need to survive a restart: they are written when the popup
@@ -3053,6 +3140,18 @@ Panel {
     required property color foreground
     required property color background
     required property bool active
+    // Whether it is the view in use, of the popup's and the window's: the
+    // other one's previews read and play nothing. It is let go a moment
+    // late, to fade out as it was, and not for the widget being closed, to
+    // be back at once.
+    property bool live: false
+    Component.onCompleted: live = active
+
+    Timer {
+      id: liveTimer
+      interval: 400
+      onTriggered: if (root.shown) viewRoot.live = viewRoot.active
+    }
 
     readonly property bool typing: pathField.activeFocus || filterField.activeFocus || chooserField.activeFocus || root.renamePath !== "" || root.prompt !== null || root.jumpOpen
     readonly property real rowHeight: Style.space(26)
@@ -3124,6 +3223,9 @@ Panel {
         goMenu.y = below.y
       }
 
+      function onOpenedChanged() { liveTimer.restart() }
+      function onDetachedChanged() { liveTimer.restart() }
+      function onChooserChanged() { liveTimer.restart() }
       function onMoved(direction) { viewRoot.slideIn(direction) }
       function onTabShown() { viewRoot.slideIn(0) }
     }
@@ -3146,7 +3248,12 @@ Panel {
       return listView.cursorRect(viewRoot)
     }
 
-    onActiveChanged: if (active) Qt.callLater(function() { viewRoot.forceActiveFocus() })
+    onActiveChanged: {
+      if (active) {
+        live = true
+        Qt.callLater(function() { viewRoot.forceActiveFocus() })
+      }
+    }
 
     Row {
       anchors.fill: parent
@@ -3506,7 +3613,7 @@ Panel {
             anchors.margins: 1
             width: Math.min(Style.space(root.previewDrag || (viewRoot.windowed ? root.windowPreviewWidth : root.previewWidth)), viewRoot.previewRoom)
             foreground: viewRoot.foreground
-            entry: root.showPreview ? root.previewEntry : null
+            entry: viewRoot.live && root.showPreview ? root.previewEntry : null
 
             PaneEdge {
               anchors.horizontalCenter: parent.left
@@ -3902,6 +4009,7 @@ Panel {
     LookCard {
       id: lookCard
       anchors.fill: parent
+      live: viewRoot.live
       foreground: viewRoot.foreground
       background: viewRoot.background
       itemRect: viewRoot.cursorRect
@@ -5571,6 +5679,8 @@ Panel {
     // Read since the folder was set, or known from the listing cache: until
     // then an empty column says nothing rather than "Empty folder".
     property bool listed: false
+    // The folder model has been read since it was set.
+    property bool modelRead: false
     // On or around a FUSE or network mount: files.sh lists it, not the
     // folder model.
     readonly property bool slow: folderPath !== "" && root.placesRead && !root.modelSafe(folderPath)
@@ -5613,7 +5723,8 @@ Panel {
         return
       }
       // Half read, the folder would show as empty or cut short.
-      if (folderPath === "" || columnModel.status === FolderListModel.Loading) return
+      if (folderPath === "" || String(columnModel.folder) === "" || columnModel.status === FolderListModel.Loading) return
+      modelRead = true
       var out = []
       for (var i = 0; i < columnModel.count; i++) {
         var modified = columnModel.get(i, "fileModified")
@@ -5626,6 +5737,13 @@ Panel {
       }
       root.listingCache = Model.rememberListing(root.listingCache, folderPath, out)
       show(out)
+    }
+
+    // As for the folder on screen: read at once when just opened, and once a
+    // moment as it changes.
+    function changed() {
+      if (!modelRead) Qt.callLater(column.snapshot)
+      else if (!columnTimer.running) columnTimer.start()
     }
 
     // The folder this column leads through stays in sight.
@@ -5658,27 +5776,27 @@ Panel {
 
     FolderListModel {
       id: columnModel
-      folder: column.folderPath !== "" && root.modelSafe(column.folderPath) ? Model.fileUrl(column.folderPath) : ""
+      folder: !root.resting && column.folderPath !== "" && root.modelSafe(column.folderPath) ? Model.fileUrl(column.folderPath) : ""
       showDirsFirst: true
       showDotAndDotDot: false
       showHidden: true
       showOnlyReadable: false
       caseSensitive: false
-      onStatusChanged: if (status === FolderListModel.Ready) Qt.callLater(column.snapshot)
-      onCountChanged: columnTimer.restart()
+      onFolderChanged: column.modelRead = false
+      onStatusChanged: if (status === FolderListModel.Ready) column.changed()
+      onCountChanged: column.changed()
     }
 
     Timer {
       id: columnTimer
-      interval: 40
+      interval: 300
       onTriggered: column.snapshot()
     }
 
     Connections {
       target: root
       function onShowHiddenChanged() { column.snapshot() }
-      function onSortKeyChanged() { column.snapshot() }
-      function onSortDescendingChanged() { column.snapshot() }
+      function onSortOrderChanged() { Qt.callLater(column.snapshot) }
     }
 
     ListView {
@@ -5987,7 +6105,7 @@ Panel {
 
     FolderListModel {
       id: previewFolder
-      folder: previewRoot.hasEntry && previewRoot.entry.dir && !previewRoot.member && root.modelSafe(previewRoot.entry.path) ? Model.fileUrl(previewRoot.entry.path) : ""
+      folder: !root.resting && previewRoot.hasEntry && previewRoot.entry.dir && !previewRoot.member && root.modelSafe(previewRoot.entry.path) ? Model.fileUrl(previewRoot.entry.path) : ""
       showHidden: root.showHidden
       showDotAndDotDot: false
     }
@@ -7328,6 +7446,9 @@ Panel {
     id: lookLayer
     required property color foreground
     required property color background
+    // Whether the view holding it is the one on screen: the other one's card
+    // reads and plays nothing.
+    required property bool live
     visible: root.lookOpen || lookClosing
     z: 18
 
@@ -7391,7 +7512,9 @@ Panel {
 
     // Read through entry itself, never through a flag worked out from it: as
     // the preview closes or moves on, a flag can lag the entry by a moment.
-    readonly property var entry: (root.lookOpen || lookClosing) && root.previewEntry && root.previewEntry.path !== "" ? root.previewEntry : null
+    // Held while the card is still on screen: let go and taken up again as it
+    // starts to shrink, what it shows would be read, and played, once more.
+    readonly property var entry: live && (root.lookOpen || lookClosing || lookShown > 0) && root.previewEntry && root.previewEntry.path !== "" ? root.previewEntry : null
     readonly property string wanted: Model.lookKind(entry)
     readonly property bool playable: wanted === "video" || wanted === "audio"
     // Without Qt Multimedia, video and music show their still instead.
@@ -7414,6 +7537,7 @@ Panel {
 
     // A folder's or an archive's contents, and how much they hold.
     property var folderItems: []
+    property bool contentsRead: false
     readonly property var archiveInfo: kind === "archive" && entry && !Model.isArchiveLocation(entry.path) ? root.archives[entry.path] || null : null
     readonly property var contents: kind === "dir" ? folderItems : (archiveInfo && archiveInfo.members && entry ? Model.archiveEntries(archiveInfo.members, entry.path, "") : [])
     readonly property string contentsSummary: {
@@ -7444,9 +7568,16 @@ Panel {
       textProc.running = true
     }
 
+    // As for a column: read at once when just opened, then once a moment.
+    function contentsTouched() {
+      if (!contentsRead) Qt.callLater(lookLayer.snapshotContents)
+      else if (!contentsTimer.running) contentsTimer.start()
+    }
+
     function snapshotContents() {
       // A slow folder shows what the listing cache holds; the model reads none.
-      if (kind !== "dir" || !entry || !root.modelSafe(entry.path) || contentsModel.status === FolderListModel.Loading) return
+      if (kind !== "dir" || !entry || !root.modelSafe(entry.path) || String(contentsModel.folder) === "" || contentsModel.status === FolderListModel.Loading) return
+      contentsRead = true
       var out = []
       for (var i = 0; i < contentsModel.count; i++) {
         out.push(Model.makeEntry({
@@ -7518,19 +7649,20 @@ Panel {
 
     FolderListModel {
       id: contentsModel
-      folder: lookLayer.kind === "dir" && lookLayer.entry && !Model.isArchiveLocation(lookLayer.entry.path) && root.modelSafe(lookLayer.entry.path) ? Model.fileUrl(lookLayer.entry.path) : ""
+      folder: !root.resting && lookLayer.kind === "dir" && lookLayer.entry && !Model.isArchiveLocation(lookLayer.entry.path) && root.modelSafe(lookLayer.entry.path) ? Model.fileUrl(lookLayer.entry.path) : ""
       showDirsFirst: true
       showDotAndDotDot: false
       showHidden: true
       showOnlyReadable: false
       caseSensitive: false
-      onStatusChanged: if (status === FolderListModel.Ready) Qt.callLater(lookLayer.snapshotContents)
-      onCountChanged: contentsTimer.restart()
+      onFolderChanged: lookLayer.contentsRead = false
+      onStatusChanged: if (status === FolderListModel.Ready) lookLayer.contentsTouched()
+      onCountChanged: lookLayer.contentsTouched()
     }
 
     Timer {
       id: contentsTimer
-      interval: 40
+      interval: 300
       onTriggered: lookLayer.snapshotContents()
     }
 
