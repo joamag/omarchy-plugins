@@ -403,6 +403,19 @@ describe("rememberArchive", () => {
   })
 })
 
+describe("keepArchives", () => {
+  it("lets go of all but the ones in use", () => {
+    const archives = { "/a.zip": { members: [1] }, "/b.zip": { members: [2] }, "/c.zip": { members: [3] } }
+    const kept = Model.keepArchives(archives, ["/b.zip", "", "/gone.zip"])
+    assert.deepEqual(kept, { "/b.zip": { members: [2] } })
+    assert.equal(kept["/b.zip"], archives["/b.zip"])
+    assert.equal(Object.keys(archives).length, 3)
+    assert.deepEqual(Model.keepArchives(archives, []), {})
+    assert.deepEqual(Model.keepArchives(archives, null), {})
+    assert.deepEqual(Model.keepArchives(null, ["/a.zip"]), {})
+  })
+})
+
 describe("withoutMembers", () => {
   it("drops the copies of one archive's members and keeps the rest", () => {
     const extracted = {

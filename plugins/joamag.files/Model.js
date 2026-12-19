@@ -459,6 +459,13 @@ function rememberArchive(archives, path, listing, inUse) {
   return out
 }
 
+// ARCHIVES without the listings of any but those of INUSE.
+function keepArchives(archives, inUse) {
+  var out = {}
+  for (var path in archives || {}) if ((inUse || []).indexOf(path) >= 0) out[path] = archives[path]
+  return out
+}
+
 // EXTRACTED, the copies taken out of archives by their location inside
 // one, without those of ARCHIVE: a new version of it was read, so its
 // members are taken out again when next asked for.

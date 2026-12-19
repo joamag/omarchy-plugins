@@ -74,9 +74,11 @@ Panel {
   // Qt reads a folder again, all of it, at every change in it.
   property bool resting: true
   // A read of the folder model's rows under way, a part at a time, whether
-  // the folder changed meanwhile, and when the last one was.
+  // the folder changed since its last part, how many were given up for that
+  // in a row, and when the last one ended.
   property var pass: null
-  property bool passAgain: false
+  property bool passStale: false
+  property int passesLost: 0
   property double readAt: 0
   // Search results stream in and are added a batch at a time.
   property var searchBuffer: []
@@ -689,7 +691,7 @@ Panel {
 
   function forget() {
     listingCache = ({})
-    if (!inArchive) archives = ({})
+    archives = Model.keepArchives(archives, archivesInUse())
     if (folderEntries.length <= Model.LISTING_CACHE_BIG) return
     if (cursorEntry) pendingSelect = cursorEntry.path
     entryCache = ({})
@@ -772,7 +774,7 @@ Panel {
     // This read takes in every change so far, so a wait for one is over.
     snapshotTimer.stop()
     folderDirty = false
-    passAgain = false
+    passStale = false
     var old = listedFolder === location ? folderEntries : []
     pass = { folder: location, at: 0, next: {}, out: [], old: old, same: folderModel.count === old.length }
     readRows()
@@ -788,17 +790,20 @@ Panel {
       if (!shown) folderDirty = true
       return
     }
+    // The rows have moved since the last part, and one may have moved past
+    // it, to be taken for gone, out of the selection too. It starts again,
+    // the third time to read them all at once, so that it ends in a folder
+    // that never stops changing.
+    if (passStale) {
+      passesLost++
+      snapshotFolder()
+      return
+    }
     var cache = entryCache
-    var until = Date.now() + 12
+    var until = passesLost < 2 ? Date.now() + 12 : Infinity
     while (read.at < folderModel.count && (read.at % 100 !== 0 || Date.now() < until)) {
       var i = read.at++
       var path = folderModel.get(i, "filePath")
-      // A row that moved while this went on may come twice, or be gone; the
-      // change is read after this.
-      if (!path || read.next[path]) {
-        read.same = false
-        continue
-      }
       var size = folderModel.get(i, "fileSize")
       var modified = folderModel.get(i, "fileModified")
       var time = modified ? modified.getTime() : NaN
@@ -817,15 +822,15 @@ Panel {
       return
     }
     pass = null
+    passesLost = 0
     readAt = Date.now()
-    showFolder(read.out, read.next, read.same && read.out.length === read.old.length)
-    if (passAgain) snapshotTimer.start()
+    showFolder(read.out, read.next, read.same)
   }
 
   // The folder on screen changed. A change shows at once, and those that
   // follow it closely wait for one read between them.
   function folderChanged() {
-    if (pass) passAgain = true
+    if (pass) passStale = true
     else if (readFolder !== location || Date.now() - readAt >= snapshotTimer.interval) Qt.callLater(root.snapshotFolder)
     else if (!snapshotTimer.running) snapshotTimer.start()
   }
@@ -1427,8 +1432,14 @@ Panel {
     nextArchive()
   }
 
+  // The archives whose listings are waited on or on screen: the preview of
+  // one is only read as the cursor comes to it.
+  function archivesInUse() {
+    return [archiveAt ? archiveAt.archive : "", extractJob ? extractJob.archive : "", previewEntry ? previewEntry.path : ""]
+  }
+
   function setArchive(path, listing) {
-    archives = Model.rememberArchive(archives, path, listing, [archiveAt ? archiveAt.archive : "", extractJob ? extractJob.archive : ""])
+    archives = Model.rememberArchive(archives, path, listing, archivesInUse())
   }
 
   function nextArchive() {
@@ -2653,9 +2664,13 @@ Panel {
     }
     restTimer.stop()
     forgetTimer.stop()
+    var rested = resting
     resting = false
     if (!folderDirty) return
     if (slowFolder) readListing()
+    // Followed again only now, the folder has no rows yet and says when it
+    // does, unless it is gone, which the timer finds.
+    else if (rested) snapshotTimer.start()
     else snapshotFolder()
   }
   // A folder turns slow once the places name its mount, or a mount appears.
