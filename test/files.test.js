@@ -1939,6 +1939,37 @@ describe("pictureScale", () => {
   })
 })
 
+describe("pageSize", () => {
+  const pages = [{ from: 0, width: 600, height: 800 }, { from: 2, width: 800, height: 600 }, { from: 5, width: 600, height: 30000 }]
+
+  it("fits the page in the box, from where the pages change size", () => {
+    assert.deepEqual(Model.pageSize(pages, 0, 300, 400), { width: 300, height: 400 })
+    assert.deepEqual(Model.pageSize(pages, 1, 300, 300), { width: 225, height: 300 })
+    assert.deepEqual(Model.pageSize(pages, 2, 400, 400), { width: 400, height: 300 })
+    assert.deepEqual(Model.pageSize(pages, 4, 400, 400), { width: 400, height: 300 })
+    assert.deepEqual(Model.pageSize(pages, 900, 1200, 750), { width: 15, height: 750 })
+  })
+
+  it("never asks for more than the box, however odd the page", () => {
+    for (const [width, height] of [[3, 6000], [6000, 3], [1, 1e9], [0.01, 14400], [200000, 200000], [1e-9, 1e9]]) {
+      const size = Model.pageSize([{ from: 0, width, height }], 0, 330, 300)
+      assert.ok(size.width >= 1 && size.width <= 330, `${width}x${height} is ${size.width} wide`)
+      assert.ok(size.height >= 1 && size.height <= 300, `${width}x${height} is ${size.height} tall`)
+    }
+  })
+
+  it("is null while the pages or the box have no size", () => {
+    assert.equal(Model.pageSize(null, 0, 330, 300), null)
+    assert.equal(Model.pageSize([], 0, 330, 300), null)
+    assert.equal(Model.pageSize(pages, 0, 0, 300), null)
+    assert.equal(Model.pageSize(pages, 0, 330, -20), null)
+  })
+
+  it("takes the first page for one before it", () => {
+    assert.deepEqual(Model.pageSize(pages, -1, 300, 400), { width: 300, height: 400 })
+  })
+})
+
 describe("uniqueName", () => {
   it("returns a free name unchanged", () => {
     assert.equal(Model.uniqueName(["b.txt"], "a.txt", false), "a.txt")
@@ -2085,6 +2116,25 @@ describe("parseThumbnail", () => {
     assert.equal(Model.parseThumbnail("error\tno preview for video/mp4\n"), "")
     assert.equal(Model.parseThumbnail("thumbnail\t\n"), "")
     assert.equal(Model.parseThumbnail(null), "")
+  })
+})
+
+describe("parsePages", () => {
+  it("reads whose pages they are and where they change size", () => {
+    assert.deepEqual(Model.parsePages("pages\t3\npage\t1\t595.276\t841.89\npage\t12\t841.89\t595.276"), {
+      index: 3,
+      pages: [{ from: 0, width: 595.276, height: 841.89 }, { from: 11, width: 841.89, height: 595.276 }],
+    })
+    assert.deepEqual(Model.parsePages("pages\t0\npage\t1\t1\t1e+09\n"), { index: 0, pages: [{ from: 0, width: 1, height: 1e9 }] })
+  })
+
+  it("has no pages for a PDF that cannot be read, or a page with no size", () => {
+    assert.deepEqual(Model.parsePages("pages\t2\n"), { index: 2, pages: [] })
+    assert.deepEqual(Model.parsePages("pages\t2\npage\t1\t0\t842\npage\t1\t595\npage\t0\t595\t842\npage\tx\t595\t842\npage\t1\tinf\tInfinity\npage\t1\t-5\t842\n"), { index: 2, pages: [] })
+  })
+
+  it("is nobody's answer without an index", () => {
+    for (const raw of ["error\tpdfinfo is not installed\n", "pages\t\n", "pages\t-1\n", "pages\tx\n", "", null]) assert.equal(Model.parsePages(raw).index, -1, String(raw))
   })
 })
 
@@ -3649,6 +3699,75 @@ exit \${FAKE_PY_STATUS:-0}`)
     assert.equal(s.run(["thumbnail", file, "big"], env).stdout, "error\tbad size big\n")
     assert.equal(s.run(["thumbnail", path.join(s.home, "none"), "256"], env).stdout, `error\tno file at ${s.home}/none\n`)
     assert.equal(s.run(["thumbnail"], env).status, 1)
+  })
+
+  // The answers of files.sh pages, by index, whatever order they came in.
+  function answers(result) {
+    const out = []
+    for (const block of result.stdout.split("\n\n").filter((b) => b !== "")) {
+      const answer = Model.parsePages(block)
+      out[answer.index] = answer.pages
+    }
+    return out
+  }
+
+  it("gives a PDF's page sizes, a line for each change", (t) => {
+    const s = setup(t)
+    fakeCommand(s.bin, "pdfinfo", `printf '%s\\n' "$*" >> "$FAKE_LOG"
+cat <<'EOF'
+Title:           Page    9 size:  1 x 1 pts
+Pages:           5
+Page    1 size:  595.276 x 841.89 pts (A4)
+Page    1 rot:   0
+Page    2 size:  595.276 x 841.89 pts (A4)
+Page    2 rot:   180
+Page    3 size:  595.276 x 841.89 pts (A4)
+Page    3 rot:   90
+Page    4 size:  841.89 x 595.276 pts (A4)
+Page    4 rot:   0
+Page    5 size:  3 x 1e+09 pts
+Page    5 rot:   0
+File size:       3200 bytes
+EOF`)
+    const file = path.join(s.home, "a b&c.pdf")
+    // A page turned on its side is as wide as it is tall, so the third and
+    // the fourth are alike.
+    assert.equal(s.run(["pages", file]).stdout, "pages\t0\npage\t1\t595.276\t841.89\npage\t3\t841.89\t595.276\npage\t5\t3\t1e+09\n\n")
+    assert.ok(s.log().pop().endsWith(` ${file}`))
+    assert.deepEqual(fs.readdirSync(s.dir).filter((n) => n.startsWith("files-pages.")), [])
+  })
+
+  it("reads many PDFs at once, and one that takes long holds up no other", (t) => {
+    const s = setup(t)
+    fakeCommand(s.bin, "pdfinfo", `n=\${@: -1}; n=\${n##*/}; n=\${n%.pdf}
+[[ $n == 0 ]] && exec sleep 30
+[[ $n == 7 ]] && { echo "Syntax Error: not a PDF" >&2; exit 1; }
+printf 'Page 1 size: %d x 800 pts\\nPage 1 rot: 0\\n' "$((n * 10))"`)
+    const paths = Array.from({ length: 40 }, (_, n) => `/srv/${n}.pdf`)
+    const start = Date.now()
+    const result = s.run(["pages", ...paths])
+    assert.ok(Date.now() - start < 15000)
+    const read = answers(result)
+    assert.equal(read.length, 40)
+    for (const n of paths.keys()) assert.deepEqual(read[n], n === 0 || n === 7 ? [] : [{ from: 0, width: n * 10, height: 800 }], `${n}`)
+    // The first asked for is the last to answer.
+    assert.equal(Model.parsePages(result.stdout.trimEnd().split("\n\n").pop()).index, 0)
+  })
+
+  it("stops listing a PDF whose pages never stop changing", (t) => {
+    const s = setup(t)
+    fakeCommand(s.bin, "pdfinfo", `awk 'BEGIN { for (n = 1; n <= 200000; n++) printf "Page %d size: %d x 10 pts\\nPage %d rot: 0\\n", n, n, n }'`)
+    const [pages] = answers(s.run(["pages", "/a.pdf"]))
+    assert.equal(pages.length, 5000)
+    assert.deepEqual(pages[4999], { from: 4999, width: 5000, height: 10 })
+  })
+
+  it("says when there is nothing to read page sizes with, or of", (t) => {
+    const s = setup(t)
+    const bare = path.join(s.dir, "bare")
+    fs.mkdirSync(bare)
+    assert.equal(runScript("joamag.files", "files.sh", ["pages", "/a.pdf"], { path: bare, env: s.env }).stdout, "error\tpdfinfo is not installed\n")
+    assert.equal(s.run(["pages"]).stdout, "error\tpath required\n")
   })
 
   // Real archives, made with bsdtar from a small tree: a folder with a

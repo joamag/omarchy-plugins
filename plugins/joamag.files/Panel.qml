@@ -103,6 +103,11 @@ Panel {
   property var thumbnails: ({})
   property var thumbQueue: []
   property string thumbRunning: ""
+  // Where the pages of the PDFs looked at change size, by path and date; []
+  // for one whose sizes could not be read. The documents on screen are read
+  // together.
+  property var pdfPages: ({})
+  property var pagesQueue: []
   // Archive listings by the archive's path: { members, modified, error,
   // loading }, read when an archive is opened or previewed.
   property var archives: ({})
@@ -1023,6 +1028,44 @@ Panel {
     made[thumbRunning] = Model.parseThumbnail(raw)
     thumbnails = made
     thumbRunning = ""
+  }
+
+  function requestPages(entry) {
+    var key = Model.thumbnailKey(entry, "pages")
+    var asked = function(job) { return job.key === key }
+    if (key === "" || key in pdfPages || pagesProc.jobs.some(asked)) return
+    pagesQueue = [{ key: key, path: entry.path }].concat(pagesQueue.filter(function(job) { return !asked(job) })).slice(0, 400)
+    // Once every tile showing has asked, so they are read together.
+    Qt.callLater(nextPages)
+  }
+
+  function nextPages() {
+    if (pagesProc.running || pagesQueue.length === 0) return
+    pagesProc.jobs = pagesQueue
+    pagesQueue = []
+    pagesProc.command = [root.scriptPath, "pages"].concat(pagesProc.jobs.map(function(job) { return job.path }))
+    pagesProc.running = true
+  }
+
+  function setPages(job, pages) {
+    // The oldest go: what shows has been asked for once, and only once.
+    var read = {}
+    Object.keys(pdfPages).slice(-799).forEach(function(key) { read[key] = pdfPages[key] })
+    read[job.key] = pages
+    pdfPages = read
+  }
+
+  function applyPages(raw) {
+    var answer = Model.parsePages(raw)
+    if (answer.index >= 0 && answer.index < pagesProc.jobs.length) setPages(pagesProc.jobs[answer.index], answer.pages)
+  }
+
+  // One with no answer has none to wait for.
+  function pagesRead() {
+    var left = pagesProc.jobs.filter(function(job) { return !(job.key in pdfPages) })
+    pagesProc.jobs = []
+    left.forEach(function(job) { setPages(job, []) })
+    nextPages()
   }
 
   // Goes to a folder in the tab on screen, or opens it in a new tab.
@@ -2838,6 +2881,13 @@ Panel {
   }
 
   Process {
+    id: pagesProc
+    property var jobs: []
+    stdout: SplitParser { splitMarker: "\n\n"; onRead: function(data) { root.applyPages(data) } }
+    onExited: Qt.callLater(root.pagesRead)
+  }
+
+  Process {
     id: pathCheckProc
     property string target: ""
     property bool inNewTab: false
@@ -4516,9 +4566,10 @@ Panel {
     property string url: ""
     property bool crop: false
     // An SVG takes any size it is given, stretched, so it is only told how
-    // wide to be.
+    // wide to be, which Qt itself scales to the display.
     property bool vector: false
     required property size bound
+    readonly property alias status: pixels.status
     readonly property bool shown: pixels.ratio > 0 && (pixels.status === Image.Ready || (pixels.status === Image.Loading && pixels.shownSource !== "" && pixels.shownSource === String(pixels.source)))
 
     clip: crop
@@ -4537,7 +4588,7 @@ Panel {
       // Waits for the item to be laid out, so nothing is read at its full
       // size first.
       source: picture.width > 0 && picture.height > 0 ? picture.url : ""
-      sourceSize: Qt.size(picture.bound.width, picture.vector ? 0 : picture.bound.height)
+      sourceSize: picture.vector ? Qt.size(picture.bound.width / Screen.devicePixelRatio, 0) : picture.bound
       fillMode: Image.Stretch
       asynchronous: true
       retainWhileLoading: true
@@ -4900,11 +4951,15 @@ Panel {
         // documents and fonts from a system thumbnailer, asked for as the
         // tile shows.
         readonly property string kind: Model.isArchiveLocation(entry.path) ? "none" : Model.previewKind(entry)
-        readonly property bool wantsThumbnail: kind === "thumbnail" || (kind === "pdf" && thumb.status === Image.Error)
+        readonly property string pagesKey: kind === "pdf" ? Model.thumbnailKey(entry, "pages") : ""
+        readonly property var pages: pagesKey !== "" ? root.pdfPages[pagesKey] || null : null
+        readonly property var page: Model.pageSize(pages, 0, Style.space(220), Style.space(160))
+        readonly property bool wantsThumbnail: kind === "thumbnail" || (pages !== null && (page === null || tilePicture.status === Image.Error))
         readonly property string thumbKey: wantsThumbnail ? Model.thumbnailKey(entry, 256) : ""
         readonly property string thumbPath: thumbKey !== "" ? (root.thumbnails[thumbKey] || "") : ""
 
         onThumbKeyChanged: if (thumbKey !== "") root.requestThumbnail(entry, 256)
+        onPagesKeyChanged: if (pagesKey !== "") root.requestPages(entry)
 
         // The cursor, the hover and the selection on the tile itself, as
         // on a list's row.
@@ -4929,28 +4984,12 @@ Panel {
             Picture {
               id: tilePicture
               anchors.fill: parent
-              url: tile.kind === "image" ? Model.fileUrl(tile.entry.path) : ""
+              url: tile.kind === "image" || tile.page !== null ? Model.fileUrl(tile.entry.path) : ""
               vector: Model.isVector(tile.entry)
-              crop: true
+              crop: tile.kind === "image"
               // As large as a tile needs at 2x, for a picture from twice as
               // wide as it is tall to twice as tall.
-              bound: Qt.size(Style.space(280), Style.space(440))
-            }
-
-            Image {
-              id: thumb
-              anchors.fill: parent
-              visible: status === Image.Ready
-              // A page fades in as it is read; one read before shows at once.
-              opacity: status === Image.Ready ? 1 : 0
-              Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
-              source: tile.kind === "pdf" ? Model.fileUrl(tile.entry.path) : ""
-              currentFrame: 0
-              sourceSize.width: Style.space(220)
-              sourceSize.height: Style.space(160)
-              fillMode: Image.PreserveAspectFit
-              asynchronous: true
-              cache: true
+              bound: tile.page !== null ? Qt.size(tile.page.width, tile.page.height) : Qt.size(Style.space(280), Style.space(440))
             }
 
             Image {
@@ -4966,7 +5005,7 @@ Panel {
 
             Text {
               anchors.centerIn: parent
-              visible: !tilePicture.visible && !thumb.visible && !tileThumb.visible
+              visible: !tilePicture.visible && !tileThumb.visible
               textFormat: Text.PlainText
               text: Model.kindIcon(tile.entry.kind)
               color: tile.entry.dir ? Color.accent : gridPane.foreground
@@ -5901,13 +5940,17 @@ Panel {
     // Qt draws pictures and PDF pages itself; a PDF falls back to its cover
     // from a system thumbnailer when Qt's PDF reader is not installed, and
     // video, audio, documents and fonts always come from one.
-    readonly property bool pdfFailed: kind === "pdf" && pageImage.status === Image.Error
+    readonly property string pagesKey: kind === "pdf" && ready ? Model.thumbnailKey({ path: sourcePath, modified: entry.modified }, "pages") : ""
+    readonly property var pages: pagesKey !== "" ? root.pdfPages[pagesKey] || null : null
+    readonly property var page: Model.pageSize(pages, root.previewPage, mediaBox.width, mediaBox.height)
+    readonly property bool pdfFailed: pages !== null && (pages.length === 0 || pageImage.status === Image.Error)
     readonly property bool wantsThumbnail: ready && (kind === "thumbnail" || pdfFailed)
     readonly property string thumbKey: wantsThumbnail ? Model.thumbnailKey({ path: sourcePath, modified: entry.modified }, 512) : ""
     readonly property string thumbPath: thumbKey !== "" ? (root.thumbnails[thumbKey] || "") : ""
     readonly property bool media: kind === "image" || kind === "pdf" || kind === "thumbnail"
 
     onThumbKeyChanged: if (thumbKey !== "") root.requestThumbnail({ path: sourcePath, modified: entry.modified }, 512)
+    onPagesKeyChanged: if (pagesKey !== "") root.requestPages({ path: sourcePath, modified: entry.modified })
     onTextPathChanged: readText()
 
     function readText() {
@@ -6017,6 +6060,9 @@ Panel {
             property string shownSource: ""
             property double askedAt: 0
             property bool quick: false
+            // Just asked for: a page unlike the one before it is asked for
+            // twice, at its size and by its number, which is one turn.
+            property bool asking: false
             // A picture fades in as it is read; one read before shows at once.
             // A page turned to fades in on its own, so that neither fade can
             // catch the start of the other.
@@ -6026,11 +6072,13 @@ Panel {
             anchors.fill: parent
             visible: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source))
             opacity: readIn * turnedIn
-            source: previewRoot.ready && previewRoot.kind === "pdf" ? Model.fileUrl(previewRoot.sourcePath) : ""
+            source: previewRoot.page !== null ? Model.fileUrl(previewRoot.sourcePath) : ""
             currentFrame: previewRoot.kind === "pdf" ? Math.min(root.previewPage, Math.max(0, frameCount - 1)) : 0
-            sourceSize.width: Math.round(mediaBox.width)
-            sourceSize.height: Math.round(mediaBox.height)
-            fillMode: Image.PreserveAspectFit
+            // Drawn as large as it was read: fitted by Qt, it would be read
+            // large enough to cover the pane. Never read without a size, even
+            // as it goes, as a page may say it is any size.
+            sourceSize: previewRoot.page !== null ? Qt.size(previewRoot.page.width, previewRoot.page.height) : Qt.size(1, 1)
+            fillMode: Image.Pad
             asynchronous: true
             retainWhileLoading: true
             // A PDF with as many pages as the one before changes no count,
@@ -6041,7 +6089,9 @@ Panel {
             // on it may not have caught up yet.
             onStatusChanged: {
               var same = shownSource !== "" && String(source) === shownSource
-              if (status === Image.Loading && same) {
+              if (status === Image.Loading && same && !asking) {
+                asking = true
+                Qt.callLater(function() { asking = false })
                 quick = pageFade.running || Date.now() - askedAt < pageFade.duration
                 askedAt = Date.now()
               }
@@ -7352,7 +7402,10 @@ Panel {
     readonly property bool needsContent: kind === "image" || kind === "pdf" || kind === "text" || kind === "thumbnail"
     readonly property string sourcePath: !entry ? "" : (Model.isArchiveLocation(entry.path) ? (root.extracted[entry.path] || "") : entry.path)
     readonly property bool ready: sourcePath !== "" && (!member || needsContent || kind === "dir" || kind === "archive")
-    readonly property bool pdfFailed: kind === "pdf" && lookPage.status === Image.Error
+    readonly property string pagesKey: kind === "pdf" && ready ? Model.thumbnailKey({ path: sourcePath, modified: entry.modified }, "pages") : ""
+    readonly property var pages: pagesKey !== "" ? root.pdfPages[pagesKey] || null : null
+    readonly property var page: Model.pageSize(pages, root.previewPage, lookContent.width, lookContent.height)
+    readonly property bool pdfFailed: pages !== null && (pages.length === 0 || lookPage.status === Image.Error)
     // The thumbnailer's picture: for documents and fonts, a PDF Qt cannot
     // read, and as a video's still or a song's cover.
     readonly property bool wantsThumbnail: ready && (kind === "thumbnail" || pdfFailed || playable)
@@ -7431,6 +7484,7 @@ Panel {
 
     onTextPathChanged: readText()
     onThumbKeyChanged: if (thumbKey !== "" && entry) root.requestThumbnail({ path: sourcePath, modified: entry.modified }, 512)
+    onPagesKeyChanged: if (pagesKey !== "" && entry) root.requestPages({ path: sourcePath, modified: entry.modified })
     // The bindings above may not have caught up with a new entry yet, so the
     // entry itself is read here.
     onEntryChanged: {
@@ -7622,17 +7676,18 @@ Panel {
             property string shownSource: ""
             property double askedAt: 0
             property bool quick: false
+            property bool asking: false
             property real readIn: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source)) ? 1 : 0
             Behavior on readIn { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
             property real turnedIn: 1
             anchors.fill: parent
             visible: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source))
             opacity: readIn * turnedIn
-            source: lookLayer.kind === "pdf" && lookLayer.ready ? Model.fileUrl(lookLayer.sourcePath) : ""
+            source: lookLayer.page !== null ? Model.fileUrl(lookLayer.sourcePath) : ""
             currentFrame: Math.min(root.previewPage, Math.max(0, frameCount - 1))
-            sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-            sourceSize.height: Math.ceil(height * Screen.devicePixelRatio)
-            fillMode: Image.PreserveAspectFit
+            // As in the preview pane: drawn as large as it was read.
+            sourceSize: lookLayer.page !== null ? Qt.size(lookLayer.page.width, lookLayer.page.height) : Qt.size(1, 1)
+            fillMode: Image.Pad
             asynchronous: true
             retainWhileLoading: true
             // As in the preview pane: read again, the count is taken again,
@@ -7640,7 +7695,9 @@ Panel {
             // unless pages come faster than that or the file changes.
             onStatusChanged: {
               var same = shownSource !== "" && String(source) === shownSource
-              if (status === Image.Loading && same) {
+              if (status === Image.Loading && same && !asking) {
+                asking = true
+                Qt.callLater(function() { asking = false })
                 quick = lookFade.running || Date.now() - askedAt < lookFade.duration
                 askedAt = Date.now()
               }

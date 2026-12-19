@@ -1572,6 +1572,16 @@ function pictureScale(width, height, boxWidth, boxHeight, cover) {
   return cover ? Math.max(across, down) : Math.min(across, down)
 }
 
+// The size to read page INDEX of a PDF at for it to fit a box, in whole
+// pixels and one at least, from its PAGES as parsePages gives them; null
+// while they are not known or the box has no size.
+function pageSize(pages, index, boxWidth, boxHeight) {
+  var page = null
+  for (var i = 0; i < (pages || []).length; i++) if (!page || pages[i].from <= index) page = pages[i]
+  var scale = page ? pictureScale(page.width, page.height, boxWidth, boxHeight, false) : 0
+  return scale > 0 ? { width: Math.max(1, Math.round(page.width * scale)), height: Math.max(1, Math.round(page.height * scale)) } : null
+}
+
 // ---------- Copy, move and name conflicts ----------
 
 // The first free "name (copy).ext", "name (copy 2).ext" ... Folders and dot
@@ -1725,6 +1735,23 @@ function parseThumbnail(raw) {
     if (parts[0] === "thumbnail" && parts.length > 1 && parts[1] !== "") return parts.slice(1).join("\t")
   }
   return ""
+}
+
+// files.sh pages: one PDF's answer, as { index, pages }, the index it was
+// asked at, -1 for anything else, and where its pages change size, as
+// { from, width, height } from the first page, 0, on; none when their sizes
+// cannot be read.
+function parsePages(raw) {
+  var index = -1
+  var out = []
+  var lines = String(raw || "").split("\n")
+  for (var i = 0; i < lines.length; i++) {
+    var parts = lines[i].split("\t")
+    if (parts[0] === "pages" && /^\d+$/.test(parts[1])) index = Number(parts[1])
+    var page = { from: Number(parts[1]) - 1, width: Number(parts[2]), height: Number(parts[3]) }
+    if (parts[0] === "page" && page.from >= 0 && page.width > 0 && page.height > 0 && isFinite(page.width + page.height)) out.push(page)
+  }
+  return { index: index, pages: out }
 }
 
 function parseFree(raw) {
