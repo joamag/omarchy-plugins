@@ -24,7 +24,7 @@ const INDEX = [
 ].join("\n") + "\n"
 const snapshot = Model.parseIndex(INDEX)
 const emojis = snapshot.emojis
-const index = Model.buildIndex(emojis)
+const index = Model.indexWords(Model.buildIndex(emojis))
 const at = Object.fromEntries(emojis.map((e, i) => [e.e, i]))
 
 // The emojis a search finds, best first.
@@ -77,8 +77,8 @@ describe("parseIndex", () => {
       g: "1",
       sg: 20,
       s: ["pray"],
-      t: ["appreciate", "bow", "please", "thanks"],
-      k: ["thank you", "namaste"],
+      t: "appreciate,bow,please,thanks",
+      k: "thank you,namaste",
       sk: ["🙏🏻", "🙏🏼", "🙏🏽", "🙏🏾", "🙏🏿"],
     })
     assert.deepEqual(emojis[at["🚀"]].sk, [])
@@ -124,26 +124,14 @@ describe("tokenize", () => {
     assert.deepEqual(Model.tokenize("Piñata"), ["pinata"])
     assert.deepEqual(Model.tokenize(":tada: e-mail  flag: Portugal"), ["tada", "e", "mail", "flag", "portugal"])
     assert.deepEqual(Model.tokenize("+1 100"), ["1", "100"])
+    assert.deepEqual(Model.tokenize("100"), ["100"])
+    assert.deepEqual(Model.tokenize("constructor"), ["constructor"])
     assert.deepEqual(Model.tokenize("   "), [])
     assert.deepEqual(Model.tokenize(null), [])
   })
 })
 
 describe("buildIndex", () => {
-  it("maps each word to its emojis by field, and keeps the words sorted", () => {
-    assert.deepEqual(index.vocab.bow, [[at["🙏"], "t", "bow"], [at["🙇"], "s", "bow"], [at["🙇"], "t", "bow"]])
-    assert.deepEqual(index.vocab.thank, [[at["🙏"], "k", "thank you"]])
-    assert.deepEqual(index.words, [...index.words].sort())
-    assert.ok(index.words.includes("pt"))
-  })
-
-  it("groups the words by length, each with the letters it holds", () => {
-    assert.deepEqual(index.byLength[3], index.words.filter((w) => w.length === 3))
-    assert.ok(index.byLength[3].includes("bow"))
-    assert.equal(index.masks.bow, Model.letterMask("bow"))
-    assert.equal(Object.values(index.byLength).flat().length, index.words.length)
-  })
-
   it("finds an emoji by its character with or without the variation selector", () => {
     assert.equal(index.byEmoji["🏖"], at["🏖️"])
     assert.equal(Model.has(index.byEmoji, "🏖️"), false)
@@ -156,8 +144,42 @@ describe("buildIndex", () => {
     assert.equal(twins.byEmoji["❤"], 0)
   })
 
+  it("leaves what only searching takes to the first search", () => {
+    const fresh = Model.buildIndex(emojis)
+    assert.deepEqual(Object.keys(fresh), ["emojis", "byEmoji", "byGroup"])
+    assert.deepEqual(Model.search(fresh, "  ", []).list, [])
+    assert.equal(fresh.words, undefined)
+    assert.deepEqual(Model.search(fresh, "bow", []), Model.search(index, "bow", []))
+    assert.equal(fresh.words.length, index.words.length)
+  })
+})
+
+describe("indexWords", () => {
+  it("maps each word to its emojis by field, and keeps the words sorted", () => {
+    assert.deepEqual(index.vocab.bow, [[at["🙏"], "t", "bow"], [at["🙇"], "s", "bow"], [at["🙇"], "t", "bow"]])
+    // The text each came from is the one tag or keyword, not the whole line.
+    assert.deepEqual(index.vocab.thank, [[at["🙏"], "k", "thank you"]])
+    assert.deepEqual(index.words, [...index.words].sort())
+    assert.ok(index.words.includes("pt"))
+  })
+
+  it("groups the words by length, each with the letters it holds", () => {
+    assert.deepEqual(index.byLength[3], index.words.filter((w) => w.length === 3))
+    assert.ok(index.byLength[3].includes("bow"))
+    assert.equal(index.masks.bow, Model.letterMask("bow"))
+    assert.equal(Object.values(index.byLength).flat().length, index.words.length)
+  })
+
+  it("does it once", () => {
+    const { vocab, words } = index
+    assert.equal(Model.indexWords(index), index)
+    assert.equal(index.vocab, vocab)
+    assert.equal(index.words, words)
+  })
+
   it("takes words named like what every object inherits as plain words", () => {
     const odd = Model.buildIndex(Model.parseIndex("emoji\t🧱\tbrick\t5\t1\t\tconstructor,__proto__,hasOwnProperty\t\t\n").emojis)
+    Model.indexWords(odd)
     assert.deepEqual(odd.vocab.constructor, [[0, "t", "constructor"]])
     assert.deepEqual(odd.vocab.proto, [[0, "t", "__proto__"]])
     assert.deepEqual(Model.search(odd, "constructor", []).list.map((x) => x.i), [0])
@@ -263,12 +285,12 @@ describe("matchToken", () => {
   it("names the first word in sorted order when close spellings tie", () => {
     // Both one edit from "parti", in the same field: the shorter is looked
     // at first, the sorted first is the one named.
-    const tied = Model.buildIndex(Model.parseIndex("emoji\t🎈\tballoon\t6\t1\t\tpart,pardi\t\t\n").emojis)
+    const tied = Model.indexWords(Model.buildIndex(Model.parseIndex("emoji\t🎈\tballoon\t6\t1\t\tpart,pardi\t\t\n").emojis))
     const [hit] = Object.values(Model.matchToken(tied, "parti"))
     assert.equal(hit.kind, "close")
     assert.equal(hit.word, "pardi")
     // A better match still wins over the sorted first.
-    const better = Model.buildIndex(Model.parseIndex("emoji\t🎈\tballoon\t6\t1\t\tparty,pardi\t\t\n").emojis)
+    const better = Model.indexWords(Model.buildIndex(Model.parseIndex("emoji\t🎈\tballoon\t6\t1\t\tparty,pardi\t\t\n").emojis))
     assert.equal(Object.values(Model.matchToken(better, "partys"))[0].word, "party")
   })
 

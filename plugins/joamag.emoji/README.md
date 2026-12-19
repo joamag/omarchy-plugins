@@ -21,8 +21,8 @@ Each word typed is looked up in the emoji's name, its aliases, its tags and its 
 
 | State | Bar | Popup |
 |---|---|---|
-| First start, data downloading | smiley | Getting the emoji data |
-| curl or jq missing on the first start | dimmed smiley | What to install |
+| First time opened, data downloading | smiley | Getting the emoji data |
+| curl or jq missing the first time | dimmed smiley | What to install |
 | Download failed | dimmed smiley | What went wrong, and Try again |
 | Ready | smiley | Search, card, grid with the recently used first, and bottom bar |
 | Just copied | a check for a moment | closed |
@@ -59,6 +59,6 @@ omarchy-shell joamag.emoji version
 
 ## Data source
 
-The first time it starts, `emoji.sh index` downloads three files from jsDelivr, at pinned versions: emojibase's English data (names and tags from Unicode CLDR, groups and skin tones) and its GitHub shortcodes (the aliases), and emojilib's keywords (the related words, such as `deploy` for 🚀 or `vacation` for 🌅). Both projects are MIT licensed. Each file must match its pinned SHA-256 or nothing is built from it. They are merged with jq into one index in `~/.cache/joamag-emoji`, named after the versions, about 300 KB, and every start after that reads the cache, offline. curl and jq are only needed for that first build.
+The first time the popup opens, `emoji.sh index` downloads three files from jsDelivr, at pinned versions: emojibase's English data (names and tags from Unicode CLDR, groups and skin tones) and its GitHub shortcodes (the aliases), and emojilib's keywords (the related words, such as `deploy` for 🚀 or `vacation` for 🌅). Both projects are MIT licensed. Each file must match its pinned SHA-256 or nothing is built from it. They are merged with jq into one index in `~/.cache/joamag-emoji`, named after the versions, about 300 KB, and after that the popup reads the cache, offline, as it first opens after a start. What searching needs, some 30 MB in memory, is only built by the first search. curl and jq are only needed for that first build.
 
 `emoji.sh copy` puts the emoji on the clipboard with `wl-copy`, as plain text.
