@@ -194,13 +194,16 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keyCatcher
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
-    PanelKeyCatcher {
+    // Built the first time the popup opens rather than at shell start, on
+    // every monitor's bar, and kept after that so reopening is instant.
+    content: PanelKeyCatcher {
       id: keyCatcher
       anchors.fill: parent
+      implicitHeight: column.implicitHeight
       onMoveRequested: function(dx, dy) { root.moveCursor(dx !== 0 ? dx : dy) }
       onActivateRequested: root.activateCursor()
       onCloseRequested: root.close()

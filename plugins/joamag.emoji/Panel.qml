@@ -19,9 +19,12 @@ Panel {
   // permits and can add refresh/version to open/close/toggle.
   manageIpc: false
 
+  // The emojis, read as the popup first opens.
   property var snapshot: null
   // The search index built from the snapshot's emojis, null until it is ok.
   property var index: null
+  // Reading them is taking long, as the first time, when they download.
+  property bool slow: false
   property string query: ""
   // The group the bottom bar narrowed a search to, "" for every group.
   property string scope: ""
@@ -54,6 +57,8 @@ Panel {
   readonly property bool loaded: snapshot !== null
   readonly property bool loading: indexProc.running
   readonly property bool ok: Model.isOk(snapshot) && index !== null
+  // The popup shows as it will be while they are read, which is a moment.
+  readonly property bool ready: ok || (!loaded && !slow)
   readonly property bool searching: query.trim() !== ""
   readonly property var result: ok && searching ? Model.search(index, query, recent) : null
   readonly property var sections: ok ? (searching ? Model.searchSections(result, index, scope) : Model.browseSections(index, recent)) : []
@@ -63,6 +68,9 @@ Panel {
   readonly property var shownEmoji: shown >= 0 ? index.emojis[layout.items[shown]] : null
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  // Inside the popup, which is only built once it opens: null before that.
+  readonly property Item searchField: panel.loadedContent ? panel.loadedContent.searchField : null
+  readonly property Item grid: panel.loadedContent ? panel.loadedContent.grid : null
 
   readonly property real gridHeight: Style.space(300)
 
@@ -74,6 +82,7 @@ Panel {
     var next = Model.parseIndex(raw)
     index = Model.isOk(next) ? Model.buildIndex(next.emojis) : null
     snapshot = next
+    if (opened) startOver()
   }
 
   function showToast(text, error) {
@@ -101,7 +110,7 @@ Panel {
   function startOver() {
     cursor = 0
     hovered = -1
-    grid.positionViewAtBeginning()
+    if (grid) grid.positionViewAtBeginning()
     topSection = sections.length > 0 ? sections[0].key : ""
   }
 
@@ -224,14 +233,12 @@ Panel {
       if (!ok) refresh()
       // A keys update that failed is tried again here, not in a loop.
       syncKeys()
-      if (searchField.text !== "") searchField.text = ""
+      if (searchField && searchField.text !== "") searchField.text = ""
       else setQuery("")
     }
   }
 
   onTakesKeysChanged: syncKeys()
-
-  Component.onCompleted: refresh()
 
   // The first settings from the bar: the keys follow once every setting
   // read from them has.
@@ -272,6 +279,12 @@ Panel {
   }
 
   Timer {
+    interval: 400
+    running: root.loading && !root.loaded
+    onTriggered: root.slow = true
+  }
+
+  Timer {
     id: toastTimer
     interval: 4500
     onTriggered: root.toastText = ""
@@ -306,13 +319,18 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: root.ok ? searchField : keyCatcher
+    focusTarget: root.ready && root.searchField ? root.searchField : panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(368))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
-    PanelKeyCatcher {
+    // Built the first time the popup opens rather than at shell start, on
+    // every monitor's bar, and kept after that so reopening is instant.
+    content: PanelKeyCatcher {
       id: keyCatcher
+      property alias searchField: searchField
+      property alias grid: grid
       anchors.fill: parent
+      implicitHeight: column.implicitHeight
       blocked: searchField.activeFocus
       onMoveRequested: function(dx, dy) { root.moveCursor(dx, dy) }
       onActivateRequested: root.copyShown()
@@ -320,7 +338,7 @@ Panel {
       onTabRequested: function(direction) { root.switchPanel(direction) }
       // Typing goes to the search field, wherever the focus was.
       onTextKey: function(text) {
-        if (!root.ok) {
+        if (!root.ready) {
           if (text === "r") root.refresh()
           return
         }
@@ -337,7 +355,7 @@ Panel {
 
         // ---------- Unavailable: downloading, a missing tool or a failure ----------
         Column {
-          visible: !root.ok
+          visible: !root.ready
           width: parent.width
           spacing: Style.space(10)
 
@@ -381,7 +399,7 @@ Panel {
         // ---------- Search ----------
         TextField {
           id: searchField
-          visible: root.ok
+          visible: root.ready
           width: parent.width
           placeholderText: "Search by name, alias or meaning"
           foreground: root.foreground
@@ -412,7 +430,7 @@ Panel {
         // ---------- Card: what Enter copies ----------
         CursorSurface {
           id: card
-          visible: root.ok && root.shownEmoji !== null
+          visible: root.ready && (root.shownEmoji !== null || !root.ok)
           width: parent.width
           current: true
           foreground: root.foreground
@@ -528,7 +546,7 @@ Panel {
 
         // ---------- Grid: every emoji, or the matches ----------
         Item {
-          visible: root.ok
+          visible: root.ready
           width: parent.width
           height: root.gridHeight
 
@@ -581,7 +599,7 @@ Panel {
 
         // ---------- Bottom bar: the categories and the skin tone ----------
         Item {
-          visible: root.ok
+          visible: root.ready
           width: parent.width
           height: Style.spacing.controlHeight + Style.space(6)
 

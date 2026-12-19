@@ -62,6 +62,9 @@ Panel {
   readonly property bool vertical: bar ? bar.vertical : false
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  // Inside the popup, which is only built once it opens: null before that.
+  readonly property Item keyCatcher: panel.loadedContent
+  readonly property Item quickField: panel.loadedContent ? panel.loadedContent.quickField : null
 
   readonly property string barText: Model.barText(openCount, vertical)
   readonly property real openPanelIndicatorWidth: openCount > 0 && !vertical ? button.labelWidth : 0
@@ -421,13 +424,17 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keyCatcher
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(540))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
-    PanelKeyCatcher {
+    // Built the first time the popup opens rather than at shell start, on
+    // every monitor's bar, and kept after that so reopening is instant.
+    content: PanelKeyCatcher {
       id: keyCatcher
+      property alias quickField: quickField
       anchors.fill: parent
+      implicitHeight: column.implicitHeight
       blocked: quickField.activeFocus
       onMoveRequested: function(dx, dy) { root.moveCursor(dx !== 0 ? dx : dy) }
       onActivateRequested: root.activateCursor()

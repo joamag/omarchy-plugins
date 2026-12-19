@@ -66,7 +66,7 @@ Panel {
   // Chart point under the pointer, or null. While set, the hero shows that
   // point's price and its change against the previous close. A held chart
   // belongs to another range or symbol, so it takes no hover.
-  readonly property var hoveredPoint: chartHeld ? null : bigChart.hoverPoint
+  readonly property var hoveredPoint: chartHeld || !bigChart ? null : bigChart.hoverPoint
   readonly property real hoveredChange: hoveredPoint && root.activeSeries ? hoveredPoint.v - Number(root.activeSeries.prevClose) : NaN
   readonly property real hoveredChangePct: {
     if (!hoveredPoint || !root.activeSeries) return NaN
@@ -92,6 +92,11 @@ Panel {
   readonly property bool vertical: bar ? bar.vertical : false
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  // Inside the popup, which is only built once it opens: null before that.
+  readonly property Item keyCatcher: panel.loadedContent
+  readonly property Item bigChart: panel.loadedContent ? panel.loadedContent.bigChart : null
+  readonly property Item addField: panel.loadedContent ? panel.loadedContent.addField : null
+  readonly property Item removeConfirm: panel.loadedContent ? panel.loadedContent.removeConfirm : null
   readonly property color upColor: Color.accent
   readonly property color downColor: Color.urgent
   readonly property real openPanelIndicatorWidth: vertical ? 0 : button.labelWidth
@@ -193,10 +198,7 @@ Panel {
       return
     }
     var s = list[0]
-    var next = {}
-    for (var key in seriesCache) next[key] = seriesCache[key]
-    next[Model.seriesKey(s.symbol, s.range)] = { points: s.points || [], prevClose: s.prevClose, fetchedAt: Date.now() }
-    seriesCache = next
+    seriesCache = Model.remember(seriesCache, Model.seriesKey(s.symbol, s.range), { points: s.points || [], prevClose: s.prevClose, fetchedAt: Date.now() })
   }
 
   function ensureNews(force) {
@@ -211,10 +213,7 @@ Panel {
 
   function applyNews(raw) {
     var result = Model.parseNews(raw)
-    var next = {}
-    for (var key in newsCache) next[key] = newsCache[key]
-    next[newsQuery] = Model.newsEntry(newsCache[newsQuery], result, Date.now())
-    newsCache = next
+    newsCache = Model.remember(newsCache, newsQuery, Model.newsEntry(newsCache[newsQuery], result, Date.now()))
     if (result.error !== "") lastError = result.error
   }
 
@@ -650,13 +649,19 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keyCatcher
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(420))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
-    PanelKeyCatcher {
+    // Built the first time the popup opens rather than at shell start, on
+    // every monitor's bar, and kept after that so reopening is instant.
+    content: PanelKeyCatcher {
       id: keyCatcher
+      property alias bigChart: bigChart
+      property alias addField: addField
+      property alias removeConfirm: removeConfirm
       anchors.fill: parent
+      implicitHeight: column.implicitHeight
       blocked: root.editing || root.removalSymbol !== ""
       onDeleteRequested: if (root.tab === "markets" && root.cursorActive && root.cursorIndex < root.symbols.length) root.confirmRemove(root.symbols[root.cursorIndex])
       onMoveRequested: function(dx, dy) {

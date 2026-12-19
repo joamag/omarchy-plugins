@@ -72,7 +72,8 @@ function splitList(text) {
 // emoji.sh index emits "state<TAB>ok|missing|error", "missing<TAB>command"
 // or "error<TAB>message" when the data cannot be had, then one "emoji<TAB>
 // char<TAB>name<TAB>group<TAB>subgroup<TAB>aliases<TAB>tags<TAB>keywords<TAB>
-// skins" per emoji, the lists comma separated.
+// skins" per emoji, the lists comma separated. The tags and the keywords
+// stay so, as only the search reads them and there are tens of thousands.
 function parseIndex(raw) {
   var out = { state: "error", missing: "", error: "", emojis: [] }
   var lines = String(raw || "").split("\n")
@@ -89,8 +90,8 @@ function parseIndex(raw) {
         g: parts[3],
         sg: /^\d+$/.test(parts[4]) ? Number(parts[4]) : -1,
         s: splitList(parts[5]),
-        t: splitList(parts[6]),
-        k: splitList(parts[7]),
+        t: parts[6],
+        k: parts[7],
         sk: skins.length === 5 ? skins : []
       })
     } else if (parts[0] === "state") {
@@ -111,16 +112,15 @@ function isOk(snapshot) {
 // Lower case words of letters and digits, accents taken off, so "Piñata"
 // and "pinata" are one word.
 function tokenize(text) {
-  return String(text || "").toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").split(/[^a-z0-9]+/).filter(function(w) { return w !== "" })
+  var plain = String(text || "")
+  // Most are one word already, and there are tens of thousands to index.
+  if (/^[a-z0-9]+$/.test(plain)) return [plain]
+  return plain.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").split(/[^a-z0-9]+/).filter(function(w) { return w !== "" })
 }
 
-// The emojis with every word of their names, aliases, tags and related
-// words mapped to [emoji, field, the text it came from], once per emoji and
-// field; the words sorted, for finding them by their start, and by length
-// with the letters each holds, for finding close spellings; each emoji's
-// position by its bare character; and the positions in each group.
+// The emojis with each one's position by its bare character, and the
+// positions in each group: all it takes to show them.
 function buildIndex(emojis) {
-  var vocab = Object.create(null)
   var byEmoji = Object.create(null)
   var byGroup = {}
   for (var i = 0; i < emojis.length; i++) {
@@ -128,10 +128,25 @@ function buildIndex(emojis) {
     if (!has(byEmoji, bare(e.e))) byEmoji[bare(e.e)] = i
     if (!has(byGroup, e.g)) byGroup[e.g] = []
     byGroup[e.g].push(i)
+  }
+  return { emojis: emojis, byEmoji: byEmoji, byGroup: byGroup }
+}
+
+// The index with what it takes to search it, most of its memory, which the
+// first search adds and the next ones use: every word of the emojis' names,
+// aliases, tags and related words mapped to [emoji, field, the text it came
+// from], once per emoji and field; and the words sorted, for finding them by
+// their start, and by length with the letters each holds, for finding close
+// spellings.
+function indexWords(index) {
+  if (index.words) return index
+  var vocab = Object.create(null)
+  for (var i = 0; i < index.emojis.length; i++) {
+    var e = index.emojis[i]
     addWords(vocab, i, "n", [e.n])
     addWords(vocab, i, "s", e.s)
-    addWords(vocab, i, "t", e.t)
-    addWords(vocab, i, "k", e.k)
+    addWords(vocab, i, "t", splitList(e.t))
+    addWords(vocab, i, "k", splitList(e.k))
   }
   var words = Object.keys(vocab).sort()
   var byLength = {}
@@ -141,7 +156,11 @@ function buildIndex(emojis) {
     byLength[words[w].length].push(words[w])
     masks[words[w]] = letterMask(words[w])
   }
-  return { emojis: emojis, vocab: vocab, words: words, byLength: byLength, masks: masks, byEmoji: byEmoji, byGroup: byGroup }
+  index.vocab = vocab
+  index.byLength = byLength
+  index.masks = masks
+  index.words = words
+  return index
 }
 
 // The fields of one emoji go in one after the other, so a word already
@@ -275,6 +294,7 @@ function search(index, query, recent) {
   var tokens = queryTokens(query)
   var out = { list: [], tokens: tokens, partial: false, counts: {} }
   if (!index || tokens.length === 0) return out
+  indexWords(index)
   var maps = tokens.map(function(t) { return matchToken(index, t) })
   var keys = Object.keys(maps[0]).filter(function(k) {
     return maps.every(function(m) { return has(m, k) })

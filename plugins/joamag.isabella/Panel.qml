@@ -49,7 +49,7 @@ Panel {
   }
   readonly property bool needsCredentials: Model.needsCredentials(result)
   // Typing in the sign-in form must not drive the checklist cursor.
-  readonly property bool formFocused: urlField.activeFocus || usernameField.activeFocus || passwordField.activeFocus
+  readonly property bool formFocused: panel.loadedContent ? panel.loadedContent.typing : false
 
   readonly property bool loaded: result !== null
   readonly property bool ok: Model.isOk(result)
@@ -63,6 +63,10 @@ Panel {
   readonly property bool vertical: bar ? bar.vertical : false
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  // Inside the popup, which is only built once it opens: null before that.
+  readonly property Item urlField: panel.loadedContent ? panel.loadedContent.urlField : null
+  readonly property Item usernameField: panel.loadedContent ? panel.loadedContent.usernameField : null
+  readonly property Item passwordField: panel.loadedContent ? panel.loadedContent.passwordField : null
 
   readonly property string barText: Model.barText(result, barMode, vertical)
   readonly property bool barHasLabel: !vertical && ok && barMode !== "none" && counts.total > 0
@@ -323,13 +327,20 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keyCatcher
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(420))
-    contentHeight: panel.fittedContentHeight(column.implicitHeight)
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
-    PanelKeyCatcher {
+    // Built the first time the popup opens rather than at shell start, on
+    // every monitor's bar, and kept after that so reopening is instant.
+    content: PanelKeyCatcher {
       id: keyCatcher
+      property alias urlField: urlField
+      property alias usernameField: usernameField
+      property alias passwordField: passwordField
+      readonly property bool typing: urlField.activeFocus || usernameField.activeFocus || passwordField.activeFocus
       anchors.fill: parent
+      implicitHeight: column.implicitHeight
       blocked: root.formFocused
       onMoveRequested: function(dx, dy) {
         if (dy !== 0) { root.moveCursor(dy); return }

@@ -337,6 +337,27 @@ describe("seriesKey", () => {
   })
 })
 
+describe("remember", () => {
+  it("keeps the ones fetched last", () => {
+    let cache = {}
+    for (let i = 0; i < 20; i++) cache = Model.remember(cache, `S${i}|5d`, { points: [i] })
+    assert.equal(Object.keys(cache).length, Model.CACHE_MAX)
+    assert.deepEqual(Object.keys(cache).slice(0, 1), ["S8|5d"])
+    // Fetched again, one is the newest.
+    cache = Model.remember(cache, "S8|5d", { points: [88] })
+    assert.equal(Object.keys(cache).length, Model.CACHE_MAX)
+    assert.equal(Object.keys(cache).pop(), "S8|5d")
+    assert.deepEqual(cache["S8|5d"], { points: [88] })
+  })
+
+  it("leaves the cache it was given as it was", () => {
+    const before = { a: 1 }
+    assert.deepEqual(Model.remember(before, "b", 2), { a: 1, b: 2 })
+    assert.deepEqual(before, { a: 1 })
+    assert.deepEqual(Model.remember(null, "a", 1), { a: 1 })
+  })
+})
+
 describe("seriesFresh", () => {
   it("honours the per-range TTL", () => {
     assert.equal(Model.seriesFresh({ fetchedAt: Date.now() }, "1d"), true)
