@@ -913,6 +913,11 @@ function isImage(entry) {
   return !!entry && !entry.dir && THUMBNAIL_EXTENSIONS.indexOf(extensionOf(entry.name)) >= 0
 }
 
+// A picture drawn from shapes, sharp at any size, rather than from pixels.
+function isVector(entry) {
+  return isImage(entry) && extensionOf(entry.name) === "svg"
+}
+
 // Text and source files, and files with no extension (a Makefile).
 function isText(entry) {
   if (!entry || entry.dir) return false

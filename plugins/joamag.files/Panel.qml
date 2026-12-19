@@ -4505,6 +4505,48 @@ Panel {
     }
   }
 
+  // A picture read no larger than BOUND, then fitted inside this item or,
+  // with CROP, covering it. An Image that does either by itself reads the
+  // picture large enough to cover its sourceSize, so one 2 pixels wide and
+  // 4000 tall would be held at 330x660000. Like the shell's SizedImage, but
+  // it stays shown while it is read again at a new size. One too thin to
+  // keep a pixel across is not shown. Not for an SVG, which has no pixels to
+  // keep to: an Image draws it sharp at any size. It waits until it has been
+  // laid out, so nothing is read at its full size first.
+  component Picture: Item {
+    id: picture
+    property string url: ""
+    property bool crop: false
+    required property size bound
+    readonly property bool shown: pixels.ratio > 0 && (pixels.status === Image.Ready || (pixels.status === Image.Loading && pixels.shownSource !== "" && pixels.shownSource === String(pixels.source)))
+
+    clip: crop
+    visible: shown
+    // A picture fades in as it is read; one read before shows at once.
+    opacity: shown ? 1 : 0
+    Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
+
+    Image {
+      id: pixels
+      property string shownSource: ""
+      readonly property real across: implicitWidth > 0 ? picture.width / implicitWidth : 0
+      readonly property real down: implicitHeight > 0 ? picture.height / implicitHeight : 0
+      readonly property real ratio: across > 0 && down > 0 ? (picture.crop ? Math.max(across, down) : Math.min(across, down)) : 0
+      anchors.centerIn: parent
+      width: implicitWidth * ratio
+      height: implicitHeight * ratio
+      source: picture.width > 0 && picture.height > 0 ? picture.url : ""
+      sourceSize: picture.bound
+      fillMode: Image.Stretch
+      asynchronous: true
+      retainWhileLoading: true
+      onStatusChanged: {
+        if (status === Image.Ready) shownSource = String(source)
+        else if (status !== Image.Loading || String(source) !== shownSource) shownSource = ""
+      }
+    }
+  }
+
   // A selection band drawn from blank space in a list, the grid or a
   // column: what PICKS finds between the corner it started at and the
   // pointer (both in its parent's terms) is selected, after what was
@@ -4857,6 +4899,7 @@ Panel {
         // documents and fonts from a system thumbnailer, asked for as the
         // tile shows.
         readonly property string kind: Model.isArchiveLocation(entry.path) ? "none" : Model.previewKind(entry)
+        readonly property bool vector: kind === "image" && Model.isVector(entry)
         readonly property bool wantsThumbnail: kind === "thumbnail" || (kind === "pdf" && thumb.status === Image.Error)
         readonly property string thumbKey: wantsThumbnail ? Model.thumbnailKey(entry, 256) : ""
         readonly property string thumbPath: thumbKey !== "" ? (root.thumbnails[thumbKey] || "") : ""
@@ -4883,6 +4926,16 @@ Panel {
             width: parent.width
             height: parent.height - tileName.height - tileSub.height - parent.spacing * 2
 
+            // Read at twice the tile, so a picture up to 2:1 still covers it
+            // sharp.
+            Picture {
+              id: tilePicture
+              anchors.fill: parent
+              url: tile.kind === "image" && !tile.vector ? Model.fileUrl(tile.entry.path) : ""
+              crop: true
+              bound: Qt.size(Style.space(440), Style.space(320))
+            }
+
             Image {
               id: thumb
               anchors.fill: parent
@@ -4890,7 +4943,7 @@ Panel {
               // A picture fades in as it is read; one read before shows at once.
               opacity: status === Image.Ready ? 1 : 0
               Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
-              source: tile.kind === "image" || tile.kind === "pdf" ? Model.fileUrl(tile.entry.path) : ""
+              source: tile.vector || tile.kind === "pdf" ? Model.fileUrl(tile.entry.path) : ""
               currentFrame: 0
               sourceSize.width: Style.space(220)
               sourceSize.height: Style.space(160)
@@ -4912,7 +4965,7 @@ Panel {
 
             Text {
               anchors.centerIn: parent
-              visible: !thumb.visible && !tileThumb.visible
+              visible: !tilePicture.visible && !thumb.visible && !tileThumb.visible
               textFormat: Text.PlainText
               text: Model.kindIcon(tile.entry.kind)
               color: tile.entry.dir ? Color.accent : gridPane.foreground
@@ -5836,6 +5889,7 @@ Panel {
     readonly property var listing: kind === "archive" && !member ? root.archives[entry.path] || null : null
     readonly property var summary: listing && listing.members ? Model.archiveSummary(listing.members, 40) : null
     readonly property bool textual: kind === "text"
+    readonly property bool vector: kind === "image" && Model.isVector(entry)
     // The first 32 kB of a text file, read with head so a huge log costs no
     // more than a small one: room for the 8192 characters looked at, however
     // many bytes each takes.
@@ -5947,6 +6001,13 @@ Panel {
           width: parent.width
           height: previewRoot.media ? Math.max(Style.space(150), Math.min(Style.space(360), previewRoot.height * 0.55)) : Style.space(110)
 
+          Picture {
+            id: pictureImage
+            anchors.fill: parent
+            url: previewRoot.ready && previewRoot.kind === "image" && !previewRoot.vector ? Model.fileUrl(previewRoot.sourcePath) : ""
+            bound: Qt.size(Math.ceil(mediaBox.width * Screen.devicePixelRatio), Math.ceil(mediaBox.height * Screen.devicePixelRatio))
+          }
+
           Image {
             id: pageImage
             // The file on screen, kept while another of its pages is read
@@ -5964,7 +6025,7 @@ Panel {
             anchors.fill: parent
             visible: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source))
             opacity: readIn * turnedIn
-            source: previewRoot.ready && (previewRoot.kind === "image" || previewRoot.kind === "pdf") ? Model.fileUrl(previewRoot.sourcePath) : ""
+            source: previewRoot.ready && (previewRoot.vector || previewRoot.kind === "pdf") ? Model.fileUrl(previewRoot.sourcePath) : ""
             currentFrame: previewRoot.kind === "pdf" ? Math.min(root.previewPage, Math.max(0, frameCount - 1)) : 0
             sourceSize.width: Math.round(mediaBox.width)
             sourceSize.height: Math.round(mediaBox.height)
@@ -6030,7 +6091,7 @@ Panel {
 
           Column {
             anchors.centerIn: parent
-            visible: !pageImage.visible && !thumbImage.visible
+            visible: !pictureImage.visible && !pageImage.visible && !thumbImage.visible
             spacing: Style.space(6)
 
             Text {

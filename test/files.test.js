@@ -1023,6 +1023,16 @@ describe("isImage", () => {
   })
 })
 
+describe("isVector", () => {
+  it("tells the pictures with no pixels of their own", () => {
+    assert.equal(Model.isVector(entry("a.SVG")), true)
+    assert.equal(Model.isVector(entry("a.png")), false)
+    assert.equal(Model.isVector(entry("a.svg.txt")), false)
+    assert.equal(Model.isVector(entry("a.svg", { dir: true })), false)
+    assert.equal(Model.isVector(null), false)
+  })
+})
+
 describe("isText", () => {
   it("tells text, code and extensionless files by name, whatever their size", () => {
     assert.equal(Model.isText(entry("a.md", { size: 300000 })), true)
