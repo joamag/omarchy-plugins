@@ -1563,6 +1563,15 @@ function slotOffset(index, shift, columns) {
   return { x: (from % c) - (index % c), y: Math.floor(from / c) - Math.floor(index / c) }
 }
 
+// How much a picture WIDTH by HEIGHT grows or shrinks to fit a box or, with
+// COVER, to cover it; 0 while either of them has no size.
+function pictureScale(width, height, boxWidth, boxHeight, cover) {
+  if (!(width > 0 && height > 0 && boxWidth > 0 && boxHeight > 0)) return 0
+  var across = boxWidth / width
+  var down = boxHeight / height
+  return cover ? Math.max(across, down) : Math.min(across, down)
+}
+
 // ---------- Copy, move and name conflicts ----------
 
 // The first free "name (copy).ext", "name (copy 2).ext" ... Folders and dot

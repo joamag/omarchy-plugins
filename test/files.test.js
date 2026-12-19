@@ -1909,6 +1909,36 @@ describe("slotOffset", () => {
   })
 })
 
+describe("pictureScale", () => {
+  it("fits a picture inside the box, or covers it", () => {
+    assert.equal(Model.pictureScale(400, 100, 200, 200, false), 0.5)
+    assert.equal(Model.pictureScale(400, 100, 200, 200, true), 2)
+    assert.equal(Model.pictureScale(100, 400, 200, 200, false), 0.5)
+    assert.equal(Model.pictureScale(100, 400, 200, 200, true), 2)
+    assert.equal(Model.pictureScale(300, 150, 300, 150, false), 1)
+    assert.equal(Model.pictureScale(16, 16, 320, 160), 10)
+  })
+
+  it("keeps a picture a pixel across inside the box", () => {
+    const scale = Model.pictureScale(1, 600, 330, 300, false)
+    assert.equal(scale, 0.5)
+    assert.ok(600 * scale <= 300)
+  })
+
+  it("is 0 while the picture or the box has no size", () => {
+    // What an Image says before it is read, and of one too thin to show.
+    assert.equal(Model.pictureScale(0, 0, 330, 300, false), 0)
+    assert.equal(Model.pictureScale(0, 600, 330, 300, true), 0)
+    assert.equal(Model.pictureScale(600, 0, 330, 300, true), 0)
+    // A pane not laid out yet.
+    assert.equal(Model.pictureScale(400, 100, 0, 300, true), 0)
+    assert.equal(Model.pictureScale(400, 100, 330, 0, false), 0)
+    assert.equal(Model.pictureScale(400, 100, -10, 300, false), 0)
+    assert.equal(Model.pictureScale(undefined, 100, 330, 300, false), 0)
+    assert.equal(Model.pictureScale(NaN, 100, 330, 300, true), 0)
+  })
+})
+
 describe("uniqueName", () => {
   it("returns a free name unchanged", () => {
     assert.equal(Model.uniqueName(["b.txt"], "a.txt", false), "a.txt")
