@@ -3831,6 +3831,34 @@ printf 'Page 1 size: %d x 800 pts\\nPage 1 rot: 0\\n' "$((n * 10))"`)
     assert.deepEqual(pages[4999], { from: 4999, width: 5000, height: 10 })
   })
 
+  it("reads no more than a few PDFs at once", (t) => {
+    const s = setup(t)
+    fakeCommand(s.bin, "pdfinfo", `echo start >> "$FAKE_LOG"; sleep 0.1; echo end >> "$FAKE_LOG"`)
+    s.run(["pages", ...Array.from({ length: 30 }, (_, n) => `/srv/${n}.pdf`)])
+    const log = s.log()
+    assert.equal(log.length, 60)
+    let reading = 0
+    const most = Math.max(...log.map((line) => (reading += line === "start" ? 1 : -1)))
+    assert.ok(most > 1 && most <= 8, `${most} at once`)
+  })
+
+  it("leaves nothing behind when the shell closes half way through the page sizes", async (t) => {
+    const s = setup(t)
+    fakeCommand(s.bin, "pdfinfo", `[[ \${@: -1} == /a.pdf ]] || exec sleep 30
+printf 'Page 1 size: 10 x 20 pts\\nPage 1 rot: 0\\n'`)
+    const before = fs.readdirSync(s.dir)
+    const child = spawn(path.join(pluginDir("joamag.files"), "files.sh"), ["pages", "/a.pdf", "/b.pdf"], { env: { ...s.env, PATH: [s.bin, "/usr/bin", "/bin"].join(":"), LANG: "C" } })
+    t.after(() => child.kill("SIGKILL"))
+    const stopped = new Promise((resolve) => child.on("exit", (code, signal) => resolve(signal)))
+    // The first has answered, and the second is still being read.
+    const answer = await new Promise((resolve) => child.stdout.once("data", resolve))
+    assert.equal(Model.parsePages(String(answer)).index, 0)
+    // The shell gives its scripts no chance to clean up.
+    child.kill("SIGKILL")
+    assert.equal(await stopped, "SIGKILL")
+    assert.deepEqual(fs.readdirSync(s.dir), before)
+  })
+
   it("says when there is nothing to read page sizes with, or of", (t) => {
     const s = setup(t)
     const bare = path.join(s.dir, "bare")
