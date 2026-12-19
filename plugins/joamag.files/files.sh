@@ -35,6 +35,9 @@
 #   files.sh clipboard-get          clipboard  copy|cut|empty|unavailable, then file  PATH lines
 #   files.sh clipboard-clear        empty the shared clipboard
 #   files.sh thumbnail PATH SIZE    thumbnail  PNG   a preview picture for PATH
+#   files.sh pages PATH...          pages  I   for each PDF as it is read, the Ith given from 0, then
+#     page      N WIDTH HEIGHT      the size in points of its first page and of each one unlike
+#                                   the one before it, none when they cannot be read, then a blank line
 #   files.sh archive-list ARCHIVE   bsdtar's listing of the members, in the C locale
 #   files.sh archive-file ARCHIVE MEMBER   extracted  PATH   one member, cached
 #   files.sh extract ARCHIVE DEST STRIP [MEMBER...]   total, progress, done ARCHIVE DEST
@@ -110,8 +113,13 @@ SEARCH_LIMIT=200
 RECENT_LIMIT=40
 # A repository with more changes than this lists only the first ones.
 GIT_LIMIT=5000
-# Seconds a slow mount has to answer before list gives up on it.
+# Seconds a slow mount has to answer before list gives up on it, and a PDF
+# before pages does.
 PROBE_TIMEOUT=2
+# A PDF whose pages change size more often than this lists only the first ones.
+PAGES_LIMIT=5000
+# PDFs whose page sizes are read at once.
+PAGES_JOBS=8
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ERR_FILE="${TMPDIR:-/tmp}/files-widget.$$.err"
 trap 'rm -f "$ERR_FILE"' EXIT
@@ -706,6 +714,48 @@ thumbnail() {
     rm -f -- "$tmp"
     fail "no preview: $(last_error)"
   fi
+}
+
+# The size of the pages of the PDF at PATH, turned the way they are shown, a
+# line for the first and for each one unlike the one before it.
+page_sizes() {
+  LC_ALL=C timeout -k 1 "$PROBE_TIMEOUT" pdfinfo -f 1 -l 2147483647 "$1" 2>/dev/null | awk -v limit="$PAGES_LIMIT" '
+    /^Page +[0-9]+ size: / { n = $2; w = $4; h = $6 }
+    /^Page +[0-9]+ rot: / && $2 == n {
+      size = $4 % 180 ? h "\t" w : w "\t" h
+      if (size == last) next
+      last = size
+      print "page\t" n "\t" size
+      if (++count >= limit) exit
+    }'
+}
+
+# The page sizes of each PDF given, for the widget to ask Qt for a page at
+# just the size it is drawn. Qt reads a page given any other size large
+# enough to cover it, and has no limit, so one page much longer than it is
+# wide could use up the memory. They are read several at once, and each is
+# written as it is done, so one that takes long holds up no other.
+pages() {
+  local dir path pid i=0
+  local -A reading=()
+  (( $# )) || fail "path required"
+  command -v pdfinfo >/dev/null 2>&1 || fail "pdfinfo is not installed"
+  dir=$(mktemp -d "${TMPDIR:-/tmp}/files-pages.XXXXXX") || fail "no room for the page sizes"
+  while (( $# || ${#reading[@]} )); do
+    if (( $# && ${#reading[@]} < PAGES_JOBS )); then
+      path=$1
+      shift
+      page_sizes "$path" >"$dir/$i" &
+      reading[$!]=$((i++))
+      continue
+    fi
+    wait -n -p pid "${!reading[@]}"
+    printf 'pages\t%s\n' "${reading[$pid]}"
+    cat "$dir/${reading[$pid]}"
+    printf '\n'
+    unset "reading[$pid]"
+  done
+  rm -rf -- "$dir"
 }
 
 # bsdtar reads member names as patterns; a name with [ * ? or \ in it is
@@ -1422,6 +1472,10 @@ case "${1:-}" in
   thumbnail)
     thumbnail "${2:-}" "${3:-}"
     ;;
+  pages)
+    shift
+    pages "$@"
+    ;;
   clipboard-set)
     shift
     clipboard_set "$@"
@@ -1536,7 +1590,7 @@ case "${1:-}" in
     esac
     ;;
   *)
-    echo "Usage: files.sh places | free DIR | git DIR | recent | trashed | search DIR QUERY [all] | names DIR | apps PATH | launch ID PATH... | clipboard-set copy|cut PATH... | clipboard-get | clipboard-clear | thumbnail PATH SIZE | archive-list ARCHIVE | archive-file ARCHIVE MEMBER | extract ARCHIVE DEST STRIP [MEMBER...] | compress DEST PATH... | transfer copy|move SRC TARGET POLICY... | rename PATH NAME | mkdir|touch DIR NAME | trash PATH... | restore NAME... | purge NAME... | delete PATH... | empty-trash | mount DEVICE | eject MOUNTPOINT | bookmark|unbookmark PATH | open [FOLDER] | open-cwd | reveal PATH | default on|off" >&2
+    echo "Usage: files.sh places | free DIR | git DIR | recent | trashed | search DIR QUERY [all] | names DIR | apps PATH | launch ID PATH... | clipboard-set copy|cut PATH... | clipboard-get | clipboard-clear | thumbnail PATH SIZE | pages PATH... | archive-list ARCHIVE | archive-file ARCHIVE MEMBER | extract ARCHIVE DEST STRIP [MEMBER...] | compress DEST PATH... | transfer copy|move SRC TARGET POLICY... | rename PATH NAME | mkdir|touch DIR NAME | trash PATH... | restore NAME... | purge NAME... | delete PATH... | empty-trash | mount DEVICE | eject MOUNTPOINT | bookmark|unbookmark PATH | open [FOLDER] | open-cwd | reveal PATH | default on|off" >&2
     exit 1
     ;;
 esac
