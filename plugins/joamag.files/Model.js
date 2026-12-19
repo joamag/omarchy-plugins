@@ -913,6 +913,11 @@ function isImage(entry) {
   return !!entry && !entry.dir && THUMBNAIL_EXTENSIONS.indexOf(extensionOf(entry.name)) >= 0
 }
 
+// A picture drawn from shapes, sharp at any size, rather than from pixels.
+function isVector(entry) {
+  return isImage(entry) && extensionOf(entry.name) === "svg"
+}
+
 // Text and source files, and files with no extension (a Makefile).
 function isText(entry) {
   if (!entry || entry.dir) return false
@@ -1556,6 +1561,15 @@ function slotOffset(index, shift, columns) {
   var c = Math.max(1, Math.floor(columns) || 1)
   var from = index + (shift || 0)
   return { x: (from % c) - (index % c), y: Math.floor(from / c) - Math.floor(index / c) }
+}
+
+// How much a picture WIDTH by HEIGHT grows or shrinks to fit a box or, with
+// COVER, to cover it; 0 while either of them has no size.
+function pictureScale(width, height, boxWidth, boxHeight, cover) {
+  if (!(width > 0 && height > 0 && boxWidth > 0 && boxHeight > 0)) return 0
+  var across = boxWidth / width
+  var down = boxHeight / height
+  return cover ? Math.max(across, down) : Math.min(across, down)
 }
 
 // ---------- Copy, move and name conflicts ----------

@@ -4494,10 +4494,57 @@ Panel {
     Drag.proposedAction: Qt.MoveAction
     Drag.mimeData: Model.dragData(root.dragPaths.length > 0 ? root.dragPaths : [entry.path])
     Drag.imageSource: Quickshell.iconPath(Model.dragIcon(entry), "text-x-generic")
+    // Without a size of its own, each icon is read at the size of the one
+    // before it times the display's scale: at 2x a row reused for a folder,
+    // then a file, then a folder doubles it until memory runs out.
+    Drag.imageSourceSize: Qt.size(Style.space(100), Style.space(100))
     Drag.onDragFinished: function(action) {
       root.dragPaths = []
       carrier.x = 0
       carrier.y = 0
+    }
+  }
+
+  // A picture read no larger than BOUND, then fitted inside this item or,
+  // with CROP, covering it. An Image that does either by itself reads the
+  // picture large enough to cover its sourceSize, so one 2 pixels wide and
+  // 4000 tall would be held at 330x660000. Like the shell's SizedImage, but
+  // it stays shown while it is read again at a new size, and an SVG is sharp
+  // at any size. One too thin to keep a pixel across is not shown.
+  component Picture: Item {
+    id: picture
+    property string url: ""
+    property bool crop: false
+    // An SVG takes any size it is given, stretched, so it is only told how
+    // wide to be.
+    property bool vector: false
+    required property size bound
+    readonly property bool shown: pixels.ratio > 0 && (pixels.status === Image.Ready || (pixels.status === Image.Loading && pixels.shownSource !== "" && pixels.shownSource === String(pixels.source)))
+
+    clip: crop
+    visible: shown
+    // A picture fades in as it is read; one read before shows at once.
+    opacity: shown ? 1 : 0
+    Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
+
+    Image {
+      id: pixels
+      property string shownSource: ""
+      readonly property real ratio: Model.pictureScale(implicitWidth, implicitHeight, picture.width, picture.height, picture.crop)
+      anchors.centerIn: parent
+      width: implicitWidth * ratio
+      height: implicitHeight * ratio
+      // Waits for the item to be laid out, so nothing is read at its full
+      // size first.
+      source: picture.width > 0 && picture.height > 0 ? picture.url : ""
+      sourceSize: Qt.size(picture.bound.width, picture.vector ? 0 : picture.bound.height)
+      fillMode: Image.Stretch
+      asynchronous: true
+      retainWhileLoading: true
+      onStatusChanged: {
+        if (status === Image.Ready) shownSource = String(source)
+        else if (status !== Image.Loading || String(source) !== shownSource) shownSource = ""
+      }
     }
   }
 
@@ -4879,18 +4926,29 @@ Panel {
             width: parent.width
             height: parent.height - tileName.height - tileSub.height - parent.spacing * 2
 
+            Picture {
+              id: tilePicture
+              anchors.fill: parent
+              url: tile.kind === "image" ? Model.fileUrl(tile.entry.path) : ""
+              vector: Model.isVector(tile.entry)
+              crop: true
+              // As large as a tile needs at 2x, for a picture from twice as
+              // wide as it is tall to twice as tall.
+              bound: Qt.size(Style.space(280), Style.space(440))
+            }
+
             Image {
               id: thumb
               anchors.fill: parent
               visible: status === Image.Ready
-              // A picture fades in as it is read; one read before shows at once.
+              // A page fades in as it is read; one read before shows at once.
               opacity: status === Image.Ready ? 1 : 0
               Behavior on opacity { NumberAnimation { duration: Style.duration(160); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
-              source: tile.kind === "image" || tile.kind === "pdf" ? Model.fileUrl(tile.entry.path) : ""
+              source: tile.kind === "pdf" ? Model.fileUrl(tile.entry.path) : ""
               currentFrame: 0
               sourceSize.width: Style.space(220)
               sourceSize.height: Style.space(160)
-              fillMode: tile.kind === "pdf" ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+              fillMode: Image.PreserveAspectFit
               asynchronous: true
               cache: true
             }
@@ -4908,7 +4966,7 @@ Panel {
 
             Text {
               anchors.centerIn: parent
-              visible: !thumb.visible && !tileThumb.visible
+              visible: !tilePicture.visible && !thumb.visible && !tileThumb.visible
               textFormat: Text.PlainText
               text: Model.kindIcon(tile.entry.kind)
               color: tile.entry.dir ? Color.accent : gridPane.foreground
@@ -5943,6 +6001,14 @@ Panel {
           width: parent.width
           height: previewRoot.media ? Math.max(Style.space(150), Math.min(Style.space(360), previewRoot.height * 0.55)) : Style.space(110)
 
+          Picture {
+            id: pictureImage
+            anchors.fill: parent
+            url: previewRoot.ready && previewRoot.kind === "image" ? Model.fileUrl(previewRoot.sourcePath) : ""
+            vector: Model.isVector(previewRoot.entry)
+            bound: Qt.size(Math.ceil(mediaBox.width * Screen.devicePixelRatio), Math.ceil(mediaBox.height * Screen.devicePixelRatio))
+          }
+
           Image {
             id: pageImage
             // The file on screen, kept while another of its pages is read
@@ -5960,7 +6026,7 @@ Panel {
             anchors.fill: parent
             visible: status === Image.Ready || (status === Image.Loading && shownSource !== "" && shownSource === String(source))
             opacity: readIn * turnedIn
-            source: previewRoot.ready && (previewRoot.kind === "image" || previewRoot.kind === "pdf") ? Model.fileUrl(previewRoot.sourcePath) : ""
+            source: previewRoot.ready && previewRoot.kind === "pdf" ? Model.fileUrl(previewRoot.sourcePath) : ""
             currentFrame: previewRoot.kind === "pdf" ? Math.min(root.previewPage, Math.max(0, frameCount - 1)) : 0
             sourceSize.width: Math.round(mediaBox.width)
             sourceSize.height: Math.round(mediaBox.height)
@@ -6026,7 +6092,7 @@ Panel {
 
           Column {
             anchors.centerIn: parent
-            visible: !pageImage.visible && !thumbImage.visible
+            visible: !pictureImage.visible && !pageImage.visible && !thumbImage.visible
             spacing: Style.space(6)
 
             Text {
