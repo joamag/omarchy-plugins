@@ -32,4 +32,4 @@ omarchy-shell joamag.disks version
 
 ## Data source
 
-`disks.sh` reads `df` (pseudo filesystems excluded, btrfs subvolumes collapsed to their shortest mount point), `lsblk` for removable flags, parent disks and unmounted partitions, and `du` for the trash and cache sizes. Actions go through `udisksctl` (mount, unmount, power-off) and `gio`; nothing needs root except the package cache cleanup, which asks through sudo in its own terminal.
+`disks.sh` reads `df` (pseudo filesystems excluded, btrfs subvolumes collapsed to their shortest mount point; FUSE and network mounts left out of it, and those on a device, from `findmnt`, asked one by one with 2 seconds each to answer, so one that stopped answering is left out rather than holding the snapshot), `lsblk` for removable flags, parent disks and unmounted partitions, and `du` for the trash and cache sizes. Actions go through `udisksctl` (mount, unmount, power-off) and `gio`; nothing needs root except the package cache cleanup, which asks through sudo in its own terminal.

@@ -19,6 +19,10 @@ set -o pipefail
 
 CACHE_DIR=${OMARCHY_PKG_CACHE:-/var/cache/pacman/pkg}
 TRASH_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/Trash/files
+# Seconds a FUSE mount on a device has to answer df before the snapshot leaves it out.
+PROBE_TIMEOUT=2
+# Where the df asking each of those holds its lock, by device number.
+LOCK_DIR=${XDG_RUNTIME_DIR:-/tmp}/joamag-disks
 
 fail() {
   printf 'error\t%s\n' "$*"
@@ -51,6 +55,31 @@ snapshot() {
     return 1
   }
 
+  # FUSE and network mounts wait on a daemon or a server, and df waits with
+  # them, so one that stopped answering would hold the snapshot for good.
+  # The df of the rest leaves their types out. Only those on a device can
+  # show below, so only they are asked, each under its shortest target as df
+  # itself would pick, with PROBE_TIMEOUT seconds of its own, all at once;
+  # one that does not answer is left out. A df whose request the daemon took
+  # stays in the kernel even when killed, holding its pipe and its lock, so
+  # awk stops reading a second later, and later snapshots skip that device
+  # until it lets go. findmnt writes a blank in a path as \x20.
+  declare -a skip=(-x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay -x fuse.portal)
+  declare -A skipped slow
+  while read -r target fstype source dev; do
+    case $fstype in
+      fuse.portal) ;;
+      fuse | fuse.* | fuseblk | nfs | nfs4 | cifs | smb3 | smbfs | 9p | ceph | afs | glusterfs | davfs | lustre)
+        [[ -n ${skipped[$fstype]:-} ]] || skip+=(-x "$fstype")
+        skipped[$fstype]=1
+        [[ $source == /dev/* ]] || continue
+        printf -v target '%b' "$target"
+        [[ -n ${slow[$dev]:-} && ${#slow[$dev]} -le ${#target} ]] || slow[$dev]=$target
+        ;;
+    esac
+  done < <(findmnt -rn -o TARGET,FSTYPE,SOURCE,MAJ:MIN 2>/dev/null)
+  (( ${#slow[@]} )) && mkdir -p "$LOCK_DIR" 2>/dev/null
+
   # One line per filesystem. btrfs subvolumes repeat the same device and
   # numbers under several targets; the shortest target represents them all.
   declare -A seen
@@ -64,7 +93,14 @@ snapshot() {
     flag=0
     if is_removable "$source" && [[ $target == /run/media/* || $target == /media/* || $target == /mnt/* ]]; then flag=1; fi
     printf 'mount\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$target" "$source" "$fstype" "$size" "$used" "$avail" "${pct%\%}" "$label" "$flag" "$disk"
-  done < <(df -PkT -x tmpfs -x devtmpfs -x efivarfs -x squashfs -x overlay -x fuse.portal 2>/dev/null | awk 'NR > 1' | sort -k7)
+  done < <({
+    df -PkT "${skip[@]}" 2>/dev/null | awk 'NR > 1'
+    for dev in "${!slow[@]}"; do
+      flock -n "$LOCK_DIR/$dev.lock" timeout -k 1 "$PROBE_TIMEOUT" df -PkT -- "${slow[$dev]}" 2>/dev/null |
+        timeout "$((PROBE_TIMEOUT + 1))" awk 'NR > 1' &
+    done
+    wait
+  } | sort -k7)
 
   # Removable partitions carrying a filesystem but not mounted anywhere.
   while IFS= read -r line; do
