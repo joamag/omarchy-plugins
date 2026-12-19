@@ -67,6 +67,8 @@ Panel {
   readonly property int wheelStep: Math.max(1, Math.min(25, Math.round(Number(setting("wheelStep", 5)) || 5)))
   readonly property int refreshIntervalSec: Math.max(2, Math.min(60, Math.round(Number(setting("refreshIntervalSec", 5)) || 5)))
   readonly property string scriptPath: String(Qt.resolvedUrl("display.sh")).replace(/^file:\/\//, "")
+  // Inside the popup, which is only built once it opens: null before that.
+  readonly property Item scrollArea: panel.loadedContent ? panel.loadedContent.scrollArea : null
 
   readonly property bool loaded: snapshot !== null
 
@@ -648,13 +650,17 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keyCatcher
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(380))
-    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight, Style.space(560))
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(560))
 
-    PanelKeyCatcher {
+    // Built the first time the popup opens rather than at shell start, on
+    // every monitor's bar, and kept after that so reopening is instant.
+    content: PanelKeyCatcher {
       id: keyCatcher
+      property alias scrollArea: scrollArea
       anchors.fill: parent
+      implicitHeight: panelColumn.implicitHeight
       onMoveRequested: function(dx, dy) {
         if (!root.cursorActive) { root.cursorActive = true; return }
         if (dy !== 0) root.moveCursor(dy)

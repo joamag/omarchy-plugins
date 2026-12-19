@@ -57,7 +57,7 @@ Panel {
   }
   readonly property bool needsCredentials: Model.needsCredentials(result)
   // Typing in the sign-in form must not drive the list cursor.
-  readonly property bool formFocused: urlField.activeFocus || usernameField.activeFocus || passwordField.activeFocus || filterField.activeFocus
+  readonly property bool formFocused: panel.loadedContent ? panel.loadedContent.typing : false
 
   readonly property bool loaded: result !== null
   readonly property bool ok: Model.isOk(result)
@@ -69,6 +69,13 @@ Panel {
   readonly property bool vertical: bar ? bar.vertical : false
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  // Inside the popup, which is only built once it opens: null before that.
+  readonly property Item keyCatcher: panel.loadedContent
+  readonly property Item urlField: panel.loadedContent ? panel.loadedContent.urlField : null
+  readonly property Item usernameField: panel.loadedContent ? panel.loadedContent.usernameField : null
+  readonly property Item passwordField: panel.loadedContent ? panel.loadedContent.passwordField : null
+  readonly property Item filterField: panel.loadedContent ? panel.loadedContent.filterField : null
+  readonly property Item scrollArea: panel.loadedContent ? panel.loadedContent.scrollArea : null
   readonly property color onColor: Color.accent
   readonly property color heatColor: Color.urgent
   readonly property color dimColor: Util.alpha(foreground, 0.45)
@@ -373,18 +380,25 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keyCatcher
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(470))
     // The natural height is the fixed top block, the whole list and the
     // footer; capped, the list is what gives, scrolling inside its slot.
-    contentHeight: panel.fittedContentHeight(
-      topBlock.implicitHeight + footer.implicitHeight + Style.space(24)
-        + (root.showingEntities ? listColumn.implicitHeight + Style.space(4) : 0),
-      Style.space(720))
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(720))
 
-    PanelKeyCatcher {
+    // Built the first time the popup opens rather than at shell start, on
+    // every monitor's bar, and kept after that so reopening is instant.
+    content: PanelKeyCatcher {
       id: keyCatcher
+      property alias urlField: urlField
+      property alias usernameField: usernameField
+      property alias passwordField: passwordField
+      property alias filterField: filterField
+      property alias scrollArea: scrollArea
+      readonly property bool typing: urlField.activeFocus || usernameField.activeFocus || passwordField.activeFocus || filterField.activeFocus
       anchors.fill: parent
+      implicitHeight: topBlock.implicitHeight + footer.implicitHeight + Style.space(24)
+        + (root.showingEntities ? listColumn.implicitHeight + Style.space(4) : 0)
       blocked: root.formFocused
       onMoveRequested: function(dx, dy) {
         if (dy !== 0) { root.moveCursor(dy); return }

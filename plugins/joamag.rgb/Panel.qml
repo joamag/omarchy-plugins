@@ -60,6 +60,10 @@ Panel {
   readonly property bool anyOn: Model.litCount(devices, lights) > 0
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+  // Inside the popup, which is only built once it opens: null before that.
+  readonly property Item keyCatcher: panel.loadedContent
+  readonly property Item scrollArea: panel.loadedContent ? panel.loadedContent.scrollArea : null
+  readonly property Item deviceRepeater: panel.loadedContent ? panel.loadedContent.deviceRepeater : null
   readonly property color onColor: Color.accent
   readonly property color dimColor: Util.alpha(foreground, 0.45)
 
@@ -373,13 +377,18 @@ Panel {
     owner: root
     bar: root.bar
     open: root.opened
-    focusTarget: keyCatcher
+    focusTarget: panel.loadedContent
     contentWidth: panel.fittedContentWidth(Style.space(420))
-    contentHeight: panel.fittedContentHeight(panelColumn.implicitHeight, Style.space(640))
+    contentHeight: panel.fittedContentHeight(panel.loadedContentHeight, Style.space(640))
 
-    PanelKeyCatcher {
+    // Built the first time the popup opens rather than at shell start, on
+    // every monitor's bar, and kept after that so reopening is instant.
+    content: PanelKeyCatcher {
       id: keyCatcher
+      property alias scrollArea: scrollArea
+      property alias deviceRepeater: deviceRepeater
       anchors.fill: parent
+      implicitHeight: panelColumn.implicitHeight
       blocked: root.editingKey !== ""
       onMoveRequested: function(dx, dy) {
         if (dy !== 0) { root.moveCursor(dy); return }

@@ -323,6 +323,18 @@ function seriesKey(symbol, range) {
   return symbol + "|" + range
 }
 
+var CACHE_MAX = 12
+
+// CACHE, the charts or the headlines fetched, by key, with ENTRY for KEY as
+// the newest; the oldest go past CACHE_MAX.
+function remember(cache, key, entry) {
+  var out = {}
+  var keys = Object.keys(cache || {}).filter(function(k) { return k !== key }).slice(1 - CACHE_MAX)
+  for (var i = 0; i < keys.length; i++) out[keys[i]] = cache[keys[i]]
+  out[key] = entry
+  return out
+}
+
 function seriesFresh(entry, range) {
   if (!entry || !entry.fetchedAt) return false
   var ttl = SERIES_TTL_MS[range] || 900000
