@@ -120,9 +120,10 @@ PROBE_TIMEOUT=2
 PAGES_LIMIT=5000
 # PDFs whose page sizes are read at once.
 PAGES_JOBS=8
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Started at every folder change, so it starts no program it can do without.
+HERE=$(cd "${BASH_SOURCE[0]%"${BASH_SOURCE[0]##*/}"}." && pwd)
 ERR_FILE="${TMPDIR:-/tmp}/files-widget.$$.err"
-trap 'rm -f "$ERR_FILE"' EXIT
+trap '[[ ! -e $ERR_FILE ]] || rm -f "$ERR_FILE"' EXIT
 
 fail() {
   printf 'error\t%s\n' "$*"
