@@ -4494,6 +4494,10 @@ Panel {
     Drag.proposedAction: Qt.MoveAction
     Drag.mimeData: Model.dragData(root.dragPaths.length > 0 ? root.dragPaths : [entry.path])
     Drag.imageSource: Quickshell.iconPath(Model.dragIcon(entry), "text-x-generic")
+    // Without a size of its own, each icon is read at the size of the one
+    // before it times the display's scale: at 2x a row reused for a folder,
+    // then a file, then a folder doubles it until memory runs out.
+    Drag.imageSourceSize: Qt.size(Style.space(100), Style.space(100))
     Drag.onDragFinished: function(action) {
       root.dragPaths = []
       carrier.x = 0
