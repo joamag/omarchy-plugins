@@ -138,8 +138,9 @@ Panel {
   // Where the members being copied out land in the staging folder, kept as
   // the copy starts: the clipboard may change while they are extracted.
   property var stagingPaths: []
-  // The window's content is built on the first pop out and kept after.
+  // Whether the window is there, from the first pop out on: null before.
   property bool windowBuilt: false
+  readonly property var window: windowLoader.item
   // A path to put the cursor on (and to rename) as soon as it is listed:
   // the folder we came up from, a renamed or a new file.
   property string pendingSelect: ""
@@ -692,6 +693,7 @@ Panel {
   function forget() {
     listingCache = ({})
     archives = Model.keepArchives(archives, archivesInUse())
+    windowBuilt = false
     if (folderEntries.length <= Model.LISTING_CACHE_BIG) return
     if (cursorEntry) pendingSelect = cursorEntry.path
     entryCache = ({})
@@ -2174,7 +2176,7 @@ Panel {
       return
     }
     detached = false
-    window.visible = false
+    if (window) window.visible = false
     root.open()
     if (tabsDirty) saveTabs()
   }
@@ -3110,44 +3112,43 @@ Panel {
     }
   }
 
-  FloatingWindow {
-    id: window
-    visible: false
-    // Under a dialog's title, the File chooser setting's rule has Hyprland
-    // float it over the app that asked.
-    title: root.chooser ? "Files chooser · " + root.chooser.title + (root.chooser.app ? " · " + root.chooser.app : "") : "Files · " + root.locationLabel
-    color: Color.background
-    implicitWidth: 1120
-    implicitHeight: 700
-    minimumSize: Qt.size(640, 420)
+  // Built on the first pop out, then kept for the next one until it has
+  // gone a minute unused: hidden, a window holds on to its memory, and to
+  // the graphics card's.
+  LazyLoader {
+    id: windowLoader
+    active: root.windowBuilt
 
-    // Closed from Hyprland rather than docked: the tabs stay for next time;
-    // a dialog on screen is cancelled.
-    onVisibleChanged: {
-      if (visible || root.windowSwapping) return
-      if (root.chooser) {
-        root.cancelChooser()
-        return
-      }
-      root.detached = false
-      if (root.tabsDirty) root.saveTabs()
-    }
+    FloatingWindow {
+      visible: false
+      // Under a dialog's title, the File chooser setting's rule has Hyprland
+      // float it over the app that asked.
+      title: root.chooser ? "Files chooser · " + root.chooser.title + (root.chooser.app ? " · " + root.chooser.app : "") : "Files · " + root.locationLabel
+      color: Color.background
+      implicitWidth: 1120
+      implicitHeight: 700
+      minimumSize: Qt.size(640, 420)
 
-    // Built on the first pop out, then kept for the next one.
-    Loader {
-      anchors.fill: parent
-      anchors.margins: Style.space(10)
-      active: root.windowBuilt
-      focus: true
-
-      sourceComponent: Component {
-        FilesView {
-          windowed: true
-          foreground: Color.foreground
-          background: Color.background
-          active: root.detached || root.chooser !== null
-          focus: true
+      // Closed from Hyprland rather than docked: the tabs stay for next time;
+      // a dialog on screen is cancelled.
+      onVisibleChanged: {
+        if (visible || root.windowSwapping) return
+        if (root.chooser) {
+          root.cancelChooser()
+          return
         }
+        root.detached = false
+        if (root.tabsDirty) root.saveTabs()
+      }
+
+      FilesView {
+        anchors.fill: parent
+        anchors.margins: Style.space(10)
+        windowed: true
+        foreground: Color.foreground
+        background: Color.background
+        active: root.detached || root.chooser !== null
+        focus: true
       }
     }
   }
@@ -6572,7 +6573,7 @@ Panel {
 
       Text {
         anchors.verticalCenter: parent.verticalCenter
-        width: parent.width - root.iconBox - sideDetail.width - sideEject.width - parent.spacing * 3
+        width: parent.width - root.iconBox - sideDetail.width - (sideEject.visible ? sideEject.width : 0) - parent.spacing * 3
         textFormat: Text.PlainText
         text: sideRow.label
         color: sideRow.foreground
@@ -6596,7 +6597,6 @@ Panel {
         id: sideEject
         anchors.verticalCenter: parent.verticalCenter
         visible: sideRow.drive !== null && sideRow.drive.removable && sideRow.drive.mount !== ""
-        width: visible ? implicitWidth : 0
         textFormat: Text.PlainText
         text: Model.GLYPHS.eject
         color: ejectMouse.containsMouse ? Color.accent : sideRow.foreground
