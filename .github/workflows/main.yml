@@ -13,8 +13,11 @@ jobs:
     name: Build Validate
     timeout-minutes: 30
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout code
+        uses: actions/checkout@v7
+
       # the manifest schema belongs to omarchy itself, so the check runs
       # the validator of the upstream tree rather than a copy that could
       # drift from what the shell actually accepts
@@ -23,10 +26,12 @@ jobs:
           git clone --depth 1 https://github.com/basecamp/omarchy.git "$RUNNER_TEMP/omarchy"
           echo "$RUNNER_TEMP/omarchy/bin" >> "$GITHUB_PATH"
           echo "OMARCHY_PATH=$RUNNER_TEMP/omarchy" >> "$GITHUB_ENV"
+
       - name: Run validate
         run: |
           mkdir -p validate
           ./bin/validate-all | tee validate/summary.txt
+
       - name: Report validate
         if: always()
         run: |
@@ -36,6 +41,7 @@ jobs:
             cat validate/summary.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
   build-lint:
     name: Build Lint
     timeout-minutes: 30
@@ -44,15 +50,20 @@ jobs:
     # arch's current qt6 rather than the older one ubuntu ships, whose
     # output the probe in bin/lint rightly refuses to trust
     container: archlinux:latest
+
     steps:
       - name: Install dependencies
         run: |
           pacman -Syu --noconfirm --needed git qt6-declarative shellcheck
-      - uses: actions/checkout@v7
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+
       - name: Run lint
         run: |
           mkdir -p lint
           ./bin/lint | tee lint/summary.txt
+
       - name: Report lint
         if: always()
         run: |
@@ -62,6 +73,7 @@ jobs:
             cat lint/summary.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
   build-test:
     name: Build Test
     timeout-minutes: 30
@@ -70,11 +82,16 @@ jobs:
       matrix:
         node-version: [22, 24, 26]
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ matrix.node-version }}
+
       # the files widget's tests build and read real archives, and run its
       # FileManager1 service on a private D-Bus; the emoji widget's read the
       # Hyprland bindings it writes with Lua; the runner image ships neither
@@ -83,6 +100,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libarchive-tools dbus libglib2.0-bin python3-gi lua5.4
+
       # the runner writes the human report to the log and a junit file
       # for the artifact; the coverage table is the last thing it prints
       - name: Run test
@@ -92,6 +110,7 @@ jobs:
             --test-reporter=spec --test-reporter-destination=stdout \
             --test-reporter=junit --test-reporter-destination=test-results/test-results.xml \
             | tee test-results/test.log
+
       - name: Report test
         if: always()
         run: |
@@ -101,31 +120,39 @@ jobs:
             grep -E "^ℹ (tests|suites|pass|fail|skipped|duration_ms)|Model.js|all files|^ℹ file" test-results/test.log || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+
+      - name: Upload test results
         if: always()
+        uses: actions/upload-artifact@v7
         with:
           name: test-results-node-${{ matrix.node-version }}
           path: |
             test-results/test-results.xml
             test-results/test.log
           if-no-files-found: ignore
+
   build-package:
     name: Build Package
     timeout-minutes: 30
     needs: [build-validate, build-lint, build-test]
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v7
+      - name: Checkout code
+        uses: actions/checkout@v7
+
       - name: Install Omarchy tooling
         run: |
           git clone --depth 1 https://github.com/basecamp/omarchy.git "$RUNNER_TEMP/omarchy"
           echo "$RUNNER_TEMP/omarchy/bin" >> "$GITHUB_PATH"
           echo "OMARCHY_PATH=$RUNNER_TEMP/omarchy" >> "$GITHUB_ENV"
+
       # every archive is unpacked and validated again, so what gets
       # uploaded is exactly what a plugin folder in the shell would be
       - name: Run package
         run: |
           ./bin/package dist
+
       - name: Report package
         if: always()
         run: |
@@ -133,8 +160,10 @@ jobs:
             echo "## Package"
             cat dist/summary.md
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+
+      - name: Upload plugin packages
         if: always()
+        uses: actions/upload-artifact@v7
         with:
           name: plugins
           path: dist/*.tar.gz
